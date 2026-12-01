@@ -5,10 +5,17 @@
   "default_agent": "calc-agent",
   "instructions": [
     "AGENTS.md",
-    "README.md"
+    "README.md",
+    ".agents/rules/ponytail.md"
+  ],
+  "plugins": [
+    "./.opencode/plugins"
   ],
   "skills": {
-    "paths": [".opencode/skills"]
+    "paths": [
+      ".opencode/skills",
+      ".agents/skills"
+    ]
   },
   "agent": {
     "ux-agent": {
@@ -38,6 +45,26 @@
     },
     "release-agent": {
       "description": "Release management specialist. Owns release_metadata.py, CHANGELOG.md, PyInstaller spec. Use for version bumps, release notes, packaging.",
+      "mode": "subagent",
+      "model": "deepseek-v4-pro"
+    },
+    "ponytail-agent": {
+      "description": "Lazy senior developer mode specialist. Enforces YAGNI, minimal diffs, zero speculative abstractions, stdlib-first solutions, code audits, and shortcut debt tracking.",
+      "mode": "subagent",
+      "model": "deepseek-v4-pro"
+    },
+    "code-reviewer": {
+      "description": "Senior code reviewer (agent-skills): five-axis review - correctness, readability, architecture, security, performance. Invoked by /ship or directly.",
+      "mode": "subagent",
+      "model": "deepseek-v4-pro"
+    },
+    "security-auditor": {
+      "description": "Security engineer (agent-skills): vulnerability detection, threat modeling, hardening. Invoked by /ship or directly.",
+      "mode": "subagent",
+      "model": "deepseek-v4-pro"
+    },
+    "test-engineer": {
+      "description": "QA engineer (agent-skills): test strategy, coverage gap analysis, test writing. Invoked by /ship or directly.",
       "mode": "subagent",
       "model": "deepseek-v4-pro"
     }

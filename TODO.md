@@ -1,5 +1,36 @@
 # TODO
 
+## Session Handoff - 2026-10-18 (agent-skills Entegrasyonu ve Orkestrasyon)
+
+- addyosmani/agent-skills entegre edildi:
+  - 25 beceri: `.agents/skills/` (Antigravity + OpenCode ortak; `opencode.json` `skills.paths` zaten kapsiyor)
+  - Ortak kontrol listeleri: `.agents/references/` (beceriler `../../references/` ile bunlara bakar)
+  - OpenCode komutlari: `.opencode/command/` (`spec plan build test review code-simplify ship constraints`; `webperf` web odakli oldugu icin alinmadi)
+  - Persona ajanlari: `.opencode/agents/` + `opencode.json` (`code-reviewer`, `security-auditor`, `test-engineer`)
+  - Orkestrasyon: `AGENTS.md` -> "Orkestrasyon (agent-skills)" bolumu + Kural 8 (TDD)
+- Dogrulanmadi: OpenCode/agy CLI bu makinede yok; komut/ajan yukleme calisma zamaninda denenmedi.
+- Siradaki adim:
+  - OpenCode'da `/review` ve `/ship` ile gercek calisma testi; `/ship` paralel fan-out'un OpenCode'da calistigini dogrula.
+  - Antigravity'de global `agent-skills` eklentisi ile workspace kopyasi cakisirsa (ayni isim) workspace oncelikli; gerekirse `.agents/skills` kopyasini sil.
+
+## Session Handoff - 2026-10-18 (Ponytail Multi-Agent & Minimal Diff Entegrasyonu)
+
+- DietrichGebert/ponytail reposu OpenCode ve Antigravity icin projeye entegre edildi:
+  - Antigravity kuralı: `.agents/rules/ponytail.md` (otomatik kural enjeksiyonu)
+  - Antigravity ve OpenCode ortak becerileri (single source of truth): `.agents/skills/` (`ponytail`, `ponytail-review`, `ponytail-audit`, `ponytail-debt`, `ponytail-gain`, `ponytail-help`)
+  - OpenCode slash komutları: `.opencode/command/*.md` (`/ponytail`, `/ponytail-review`, `/ponytail-audit`, `/ponytail-debt`, `/ponytail-gain`, `/ponytail-help`)
+  - OpenCode yerel eklentisi ve hook altyapısı: `.opencode/plugins/` (`index.js`, `ponytail.mjs`, `ponytail-frontmatter.cjs`, `hooks/`) ve kök `hooks/`
+  - OpenCode subagent tanımı: `.opencode/agents/ponytail-agent.md` (`@ponytail-agent` çağrısı)
+  - OpenCode yapılandırması: `.opencode/opencode.json` (`instructions`, `plugins`, `skills.paths`, `agent` alanları güncellendi)
+  - Proje kuralı: `AGENTS.md` içerisine Rol 5 (Ponytail) ve Kurallar 6 & 7 eklendi
+  - `/ponytail-review` incelemesi tamamlandı: Çift tanımlı beceri fazlalığı temizlendi ve V1 fallback yolu `.agents/skills` olarak güncellendi.
+- Calisma agaci:
+  - Değişenler: `.opencode/opencode.json`, `AGENTS.md`, `.opencode/plugins/ponytail.mjs`, `TODO.md`, `TASK.md`
+  - Yeni dosyalar: `.agents/rules/ponytail.md`, `.agents/skills/`, `.opencode/command/`, `.opencode/agents/ponytail-agent.md`, `.opencode/plugins/`, `hooks/`
+- Siradaki teknik adim:
+  - Kod tabanında `/ponytail-audit` çalıştırılarak gereksiz kod/bağımlılık denetimi yapmak.
+  - Varsa kestirmeleri `shortcut: <limit>, <upgrade trigger>` formatında işaretlemek ve `/ponytail-debt` ile borç defterini izlemek.
+
 ## Session Handoff - 2026-04-11
 
 - Faz duyarlı altyapının ilk calisan versiyonu eklendi:
