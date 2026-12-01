@@ -39,3 +39,11 @@ def test_solve_cubic_negative_discriminant_boundary():
     """Very small negative discriminant should still produce three roots."""
     roots = solve_cubic(-3, 3, -1)
     assert len(roots) == 3
+
+
+def test_solve_cubic_acos_domain_clamp():
+    """Near-double-root with tiny negative discriminant must not raise ValueError in acos."""
+    # a2=-3, a1=3-1e-15, a0=-1+1e-15 creates discriminant ~ -1e-30 / -1e-15
+    roots = solve_cubic(-3.0, 3.0 - 1e-15, -1.0 + 1e-15)
+    assert len(roots) == 3
+    assert all(math.isfinite(r) for r in roots)

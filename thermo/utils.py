@@ -1,12 +1,8 @@
+import functools
 import math
 import CoolProp.CoolProp as CP
 
-from constants import (
-    R_J_MOL_K, STD_PRESSURE_PA, STD_TEMP_K, G_PER_MOL_TO_KG_PER_MOL,
-    BAR_TO_PA, CELSIUS_TO_KELVIN,
-)
-from data import COOLPROP_GASES
-from flow.utils import lee_gonzalez_eakin_viscosity
+from constants import R_J_MOL_K, STD_PRESSURE_PA, STD_TEMP_K, G_PER_MOL_TO_KG_PER_MOL
 
 
 def _cp_arg(value):
@@ -56,15 +52,20 @@ def normalize_gas_name(gas, lookup):
     return canonical
 
 
+@functools.lru_cache(maxsize=64)
+def _get_pure_component_props_cached(gas_id):
+    return (
+        cp_propssi("Tcrit", gas_id),
+        cp_propssi("Pcrit", gas_id),
+        cp_propssi("ACENTRIC", gas_id),
+        cp_propssi("M", gas_id) * 1000,
+    )
+
+
 def get_pure_component_props(gas_id):
     try:
-        props = {
-            "Tc": cp_propssi("Tcrit", gas_id),
-            "Pc": cp_propssi("Pcrit", gas_id),
-            "omega": cp_propssi("ACENTRIC", gas_id),
-            "MW": cp_propssi("M", gas_id) * 1000,
-        }
-        return props
+        tc, pc, omega, mw = _get_pure_component_props_cached(gas_id)
+        return {"Tc": tc, "Pc": pc, "omega": omega, "MW": mw}
     except Exception as e:
         raise ValueError(
             f"CoolProp hatasi ({gas_id}): Kritik ozellikler alinamadi. {str(e)}"

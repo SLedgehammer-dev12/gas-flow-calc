@@ -36,9 +36,14 @@ def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None,
 
     A = a_mix * P / (R_J_MOL_K ** 2 * T ** 2)
     B = b_mix * P / (R_J_MOL_K * T)
-    a2 = B - 1
-    a1 = A - 3 * B ** 2 - 2 * B
-    a0 = -A * B + B ** 2 + B ** 3
+    if EOS_type == "PR":
+        a2 = B - 1.0
+        a1 = A - 3.0 * B ** 2 - 2.0 * B
+        a0 = -A * B + B ** 2 + B ** 3
+    else:  # SRK
+        a2 = -1.0
+        a1 = A - B - B ** 2
+        a0 = -A * B
     roots = solve_cubic(a2, a1, a0)
     Z = max(roots)
     if Z <= 0:
@@ -56,8 +61,8 @@ def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None,
     for c in components:
         try:
             gas_id = COOLPROP_GASES.get(c["gas"], {}).get("id", c["gas"])
-            cp_i = cp_propssi("CP0MASS", "T", T, "P", STD_PRESSURE_PA, gas_id) / 1000
-            cv_i = cp_propssi("CV0MASS", "T", T, "P", STD_PRESSURE_PA, gas_id) / 1000
+            cp_i = cp_propssi("CP0MASS", "T", T, "P", STD_PRESSURE_PA, gas_id) / 1000.0
+            cv_i = max(0.1, cp_i - (R_J_MOL_K / c["MW"]))
         except Exception:
             cp_i = 2.0
             cv_i = 1.6

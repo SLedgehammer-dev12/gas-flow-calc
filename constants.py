@@ -43,12 +43,12 @@ def convert_pressure_to_pa(value, unit):
 
 
 def convert_temperature_to_k(value, unit):
-    unit_str = str(unit).strip()
-    if unit_str in ("°C", "C"):
+    unit_str = str(unit).strip().upper().replace("°", "")
+    if unit_str == "C":
         return value + CELSIUS_TO_KELVIN
-    elif unit_str in ("°F", "F"):
+    elif unit_str == "F":
         return (value - 32.0) * 5.0 / 9.0 + CELSIUS_TO_KELVIN
-    elif unit_str in ("K",):
+    elif unit_str == "K":
         return value
     return value
 

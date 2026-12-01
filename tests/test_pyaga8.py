@@ -104,3 +104,15 @@ class TestThermoModelDispatch(unittest.TestCase):
     def test_invalid_model_raises(self):
         with self.assertRaises(ValueError):
             self.calc.calculate_thermo_properties(5e6, 300, self.mole, "Invalid Model Name")
+
+    def test_srk_eos_uses_srk_cubic_coefficients_and_real_cp_cv(self):
+        """SRK EOS should match reference Z for pure Methane at 50 bar, 300 K and compute real Cp/Cv."""
+        pr = self.calc.calculate_thermo_properties(50e5, 300.0, {"METHANE": 1.0}, "Peng-Robinson (PR EOS)")
+        srk = self.calc.calculate_thermo_properties(50e5, 300.0, {"METHANE": 1.0}, "Soave-Redlich-Kwong (SRK EOS)")
+        cp = self.calc.calculate_thermo_properties(50e5, 300.0, {"METHANE": 1.0}, "CoolProp (High Accuracy EOS)")
+        # Pure Methane at 50 bar, 300 K: CoolProp Z ~ 0.919, SRK Z ~ 0.931, PR Z ~ 0.903
+        self.assertAlmostEqual(srk["Z"], cp["Z"], delta=0.02)
+        self.assertNotAlmostEqual(srk["Z"], pr["Z"], delta=0.005)
+        # Real ideal-gas Cp/Cv should differ from hardcoded fallback 2.0 / 1.6
+        self.assertGreater(srk["Cp"], 2.15)
+        self.assertGreater(srk["Cv"], 1.65)

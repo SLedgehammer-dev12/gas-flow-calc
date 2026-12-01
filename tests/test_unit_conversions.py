@@ -38,3 +38,19 @@ class TestUnitConversions:
     def test_temperature_below_absolute_zero_converts(self):
         t = convert_temperature_to_k(-300, "°C")
         assert t < 0
+
+    def test_convert_temperature_case_insensitive(self):
+        assert convert_temperature_to_k(25, "c") == pytest.approx(298.15)
+        assert convert_temperature_to_k(32, "f") == pytest.approx(273.15)
+        assert convert_temperature_to_k(300, "k") == pytest.approx(300.0)
+
+    def test_calculate_mass_flow_rate_units(self):
+        from calculations import GasFlowCalculator
+
+        calc = GasFlowCalculator()
+        std_rho = 0.68
+        assert calc.calculate_mass_flow_rate(10.0, "kg/s", std_rho) == pytest.approx(10.0)
+        assert calc.calculate_mass_flow_rate(3600.0, "kg/h", std_rho) == pytest.approx(1.0)
+        assert calc.calculate_mass_flow_rate(10.0, "lb/s", std_rho) == pytest.approx(4.5359237)
+        assert calc.calculate_mass_flow_rate(3600.0, "lb/h", std_rho) == pytest.approx(0.45359237)
+        assert calc.calculate_mass_flow_rate(3600.0, "Sm3/h", std_rho) == pytest.approx(std_rho)

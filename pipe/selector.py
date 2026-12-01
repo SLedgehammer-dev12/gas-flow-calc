@@ -3,6 +3,8 @@ from data import ASME_B36_10M_DATA, PIPE_MATERIALS
 
 def get_sorted_pipes(P_design_pa, SMYS_mpa, F, E, T):
     """Get sorted list of ASME B36.10M pipes that satisfy design requirements."""
+    if SMYS_mpa <= 0 or F <= 0 or E <= 0 or T <= 0:
+        raise ValueError("SMYS, F, E ve T pozitif olmalidir.")
     SMYS = SMYS_mpa * 1e6
     all_pipes = []
     for nominal, data in ASME_B36_10M_DATA.items():

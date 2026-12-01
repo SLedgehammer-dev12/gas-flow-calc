@@ -192,3 +192,137 @@ def test_calculate_max_length_high_pressure(calc, high_pressure_inputs):
     result = calc.calculate_max_length(inputs)
     assert result["L_max"] > 0
     assert result.get("Re", 0) > 0
+
+
+def test_empirical_flow_models_physics_and_guards():
+    from data import PIPE_MATERIALS
+    from flow.utils import (
+        EROSION_C_FACTORS,
+        compute_empirical_pressure_drop,
+        panhandle_a_flow_rate,
+        panhandle_b_flow_rate,
+        weymouth_flow_rate,
+    )
+
+    # 1. Every non-custom PIPE_MATERIALS entry should exist in EROSION_C_FACTORS
+    for mat in PIPE_MATERIALS:
+        if "Custom" not in mat:
+            assert mat in EROSION_C_FACTORS, f"Missing material in EROSION_C_FACTORS: {mat}"
+
+    # 2. Realistic pipeline: Methane (MW=16.043), 50 bar -> 45 bar, D=0.2 m, L=10 km, T=293.15 K, Z=0.90
+    P_in, P_out, D_m, L, T_K, MW, Z = 50e5, 45e5, 0.2, 10000.0, 293.15, 16.043, 0.90
+    m_wey = weymouth_flow_rate(P_in, P_out, D_m, L, T_K, MW, Z)
+    m_pa = panhandle_a_flow_rate(P_in, P_out, D_m, L, T_K, MW, Z, efficiency=0.92)
+    m_pb = panhandle_b_flow_rate(P_in, P_out, D_m, L, T_K, MW, Z, efficiency=0.95)
+    for m_val in (m_wey, m_pa, m_pb):
+        assert 2.0 < m_val < 25.0, f"Empirical flow out of realistic physical range: {m_val} kg/s"
+
+    # 3. Efficiency monotonicity: higher efficiency must increase Panhandle A/B flow
+    assert panhandle_a_flow_rate(P_in, P_out, D_m, L, T_K, MW, Z, 0.95) > panhandle_a_flow_rate(
+        P_in, P_out, D_m, L, T_K, MW, Z, 0.85
+    )
+    assert panhandle_b_flow_rate(P_in, P_out, D_m, L, T_K, MW, Z, 0.95) > panhandle_b_flow_rate(
+        P_in, P_out, D_m, L, T_K, MW, Z, 0.85
+    )
+
+    # 4. P_out >= P_in must return 0.0 without ValueError
+    assert weymouth_flow_rate(40e5, 45e5, D_m, L, T_K, MW, Z) == 0.0
+    assert panhandle_a_flow_rate(40e5, 45e5, D_m, L, T_K, MW, Z) == 0.0
+    assert panhandle_b_flow_rate(40e5, 45e5, D_m, L, T_K, MW, Z) == 0.0
+
+    # 5. Low-pressure empirical solver (P_in < 1e5 Pa) must work without error
+    emp_low = compute_empirical_pressure_drop(50000.0, 40000.0, 0.2, 1000.0, T_K, MW, 1.0, 0.1)
+    assert 1000.0 <= emp_low["weymouth"]["P_out"] <= 50000.0
+    assert emp_low["weymouth"]["delta_p"] >= 0.0
+
+
+def test_gerg88_density_calorific_and_cp_cv(calc):
+    mix_ch4 = {"METHANE": 1.0}
+    mix_rich = {"METHANE": 0.85, "ETHANE": 0.10, "PROPANE": 0.05}
+    p_ch4 = calc.calculate_gerg88_properties(50e5, 293.15, mix_ch4)
+    p_rich = calc.calculate_gerg88_properties(50e5, 293.15, mix_rich)
+    assert p_ch4["thermo_fallback"] is False
+    assert p_rich["thermo_fallback"] is False
+    assert p_ch4["viscosity_fallback"] is True
+    # Realistic density at 50 bar, 20 C (~35-40 kg/m3 for CH4, not 0.04 kg/m3)
+    assert 30.0 < p_ch4["density"] < 45.0
+    assert 35.0 < p_rich["density"] < 55.0
+    assert abs(p_ch4["Z"] - p_rich["Z"]) > 0.02
+    assert p_ch4["Cp"] > 2.1
+
+
+def test_max_length_advanced_mode_ignores_leftover_length(calc, common_inputs):
+    inputs = dict(common_inputs)
+    inputs["flow_property"] = "Compressible"
+    inputs["flow_mode"] = FLOW_MODE_COMPRESSIBLE
+    inputs["P_out_target"] = 800000
+    inputs["L"] = 50000  # leftover large length must not poison zero-length check
+    inputs["advanced_mode"] = True
+    result = calc.calculate_max_length(inputs)
+    assert "error" not in result
+    assert result["L_max"] > 0
+
+
+def test_min_diameter_empty_alt_inputs_and_fallback_largest_id(calc, common_inputs):
+    # Tiny flow -> smallest valid ND (1/2"), optimize_weight=True -> alt_inputs can be empty
+    inputs_small = dict(common_inputs)
+    inputs_small.update({
+        "flow_rate": 5.0,
+        "max_velocity": 50.0,
+        "P_design": 100000.0,
+        "material": "API 5L Grade B",
+        "SMYS": 241,
+        "F": 0.72,
+        "E": 1.0,
+        "T_factor": 1.0,
+        "optimize_weight": True,
+        "fast_calculation": True,
+    })
+    res_small = calc.calculate_min_diameter(inputs_small)
+    assert res_small["selected_pipe"] is not None
+
+    # Extreme flow -> exceeds 80" pipe limit -> fallback picks largest ID schedule with weight_per_m
+    inputs_huge = dict(inputs_small)
+    inputs_huge.update({"flow_rate": 50_000_000.0, "max_velocity": 1.0})
+    res_huge = calc.calculate_min_diameter(inputs_huge)
+    sel = res_huge["selected_pipe"]
+    assert sel is not None
+    assert "weight_per_m" in sel and sel["weight_per_m"] > 0
+    assert sel["D_inner_mm"] > 1900.0
+
+
+def test_min_diameter_single_candidate_does_not_crash_executor(calc, common_inputs, monkeypatch):
+    inputs = dict(common_inputs)
+    inputs.update({
+        "flow_rate": 5.0,
+        "max_velocity": 50.0,
+        "P_design": 100000.0,
+        "material": "API 5L Grade B",
+        "SMYS": 241,
+        "F": 0.72,
+        "E": 1.0,
+        "T_factor": 1.0,
+        "optimize_weight": False,
+        "fast_calculation": True,
+    })
+    single_pipe = [{
+        "nominal": "2",
+        "OD_mm": 60.3,
+        "schedule": "40",
+        "t_mm": 3.91,
+        "D_inner_mm": 52.48,
+        "t_required_mm": 1.0,
+    }]
+    monkeypatch.setattr(calc, "get_sorted_pipes", lambda *a, **kw: single_pipe)
+    res = calc.calculate_min_diameter(inputs)
+    assert res["selected_pipe"]["nominal"] == "2"
+    assert res["alternatives"] == {}
+
+
+def test_get_sorted_pipes_rejects_non_positive_design_params():
+    from pipe.selector import get_sorted_pipes
+
+    with pytest.raises(ValueError):
+        get_sorted_pipes(1e6, 0, 0.72, 1.0, 1.0)
+    with pytest.raises(ValueError):
+        get_sorted_pipes(1e6, 241, 0, 1.0, 1.0)
