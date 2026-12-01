@@ -1,4 +1,4 @@
-# Gas Flow Calc 6.6.0
+# Gas Flow Calc 6.7.4
 
 Windows tabanli bir Tkinter dogal gaz hesaplama uygulamasi.
 
