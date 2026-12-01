@@ -84,6 +84,19 @@ class TestAuthLockout(unittest.TestCase):
 
 
 class TestExponentialBackoff(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.env_patcher = patch.dict(
+            os.environ,
+            {"LOCALAPPDATA": self.temp_dir.name, "APPDATA": self.temp_dir.name},
+            clear=False,
+        )
+        self.env_patcher.start()
+
+    def tearDown(self):
+        self.env_patcher.stop()
+        self.temp_dir.cleanup()
+
     def test_base_delay(self):
         self.assertEqual(_get_lockout_duration(0), BRUTE_FORCE_BASE_DELAY)
         self.assertEqual(_get_lockout_duration(1), BRUTE_FORCE_BASE_DELAY)
@@ -252,10 +265,60 @@ class TestLoginDialogBehavior(unittest.TestCase):
         _increment_lockout("login")
         self.assertEqual(_lockout_state["login"]["attempts"], 1)
 
+    @patch("auth.messagebox.showerror")
     @patch("auth.time.sleep")
-    def test_artificial_delay_on_failed_login(self, mock_sleep):
-        """Verify ARTIFICIAL_LOGIN_DELAY is applied via _do_login."""
+    def test_artificial_delay_on_failed_login(self, mock_sleep, mock_showerror):
+        """Verify ARTIFICIAL_LOGIN_DELAY is applied via _do_login and verify_password runs on wrong username."""
+        fake_dialog = MagicMock()
+        fake_dialog.username_var.get.return_value = "wrong_user"
+        fake_dialog.password_var.get.return_value = "Abcd1234"
+        fake_dialog.result = False
+
+        with patch("auth.verify_password", wraps=auth.verify_password) as mock_vp:
+            auth.LoginDialog._do_login(fake_dialog)
+            self.assertEqual(mock_vp.call_count, 2)  # verify_username calls verify_password + password check
+
+        mock_sleep.assert_called_with(auth.ARTIFICIAL_LOGIN_DELAY)
+        self.assertFalse(fake_dialog.result)
+
+    @patch("auth.show_password_management_dialog", return_value=True)
+    @patch("auth.messagebox.showerror")
+    @patch("auth.time.sleep")
+    def test_default_credentials_force_password_rotation(self, mock_sleep, mock_showerror, mock_pwd_dlg):
+        from app_paths import save_config
         config = auth._load_auth_config()
-        self.assertIn(auth.ADMIN_USERNAME_KEY, config)
-        self.assertIn(auth.ADMIN_HASH_KEY, config)
-        self.assertTrue(auth.verify_password("Abcd1234", config[auth.ADMIN_HASH_KEY]))
+        config.pop(auth.ADMIN_USERNAME_KEY, None)
+        config.pop(auth.ADMIN_HASH_KEY, None)
+        save_config(config)
+        auth._ensure_default_admin()
+
+        fake_dialog = MagicMock()
+        fake_dialog.username_var.get.return_value = auth.DEFAULT_ADMIN_USERNAME
+        fake_dialog.password_var.get.return_value = auth.DEFAULT_ADMIN_PASSWORD
+        fake_dialog.result = False
+
+        auth.LoginDialog._do_login(fake_dialog)
+        mock_pwd_dlg.assert_called_once_with(fake_dialog)
+        self.assertTrue(fake_dialog.result)
+
+    def test_lockout_fails_closed_on_tampered_or_unsigned_state(self):
+        from app_paths import save_config
+        config = auth._load_auth_config()
+        # Tampered HMAC
+        config[auth.LOCKOUT_STATE_KEY] = {
+            "data": {"login": {"attempts": 0, "locked_until": 0.0, "lockout_cycles": 0, "total_attempts": 0}},
+            "hmac": "0" * 64,
+        }
+        save_config(config)
+        loaded = auth._load_lockout_state()
+        self.assertGreater(loaded["login"]["locked_until"], time.time())
+
+        # Unsigned dict
+        config[auth.LOCKOUT_STATE_KEY] = {"login": {"attempts": 0, "locked_until": 0.0}}
+        save_config(config)
+        loaded_unsigned = auth._load_lockout_state()
+        self.assertGreater(loaded_unsigned["login"]["locked_until"], time.time())
+
+    def test_verify_password_rejects_out_of_bounds_iterations(self):
+        self.assertFalse(auth.verify_password("secret", "pbkdf2_sha256$1$00$00"))
+        self.assertFalse(auth.verify_password("secret", "pbkdf2_sha256$1000000000$00$00"))

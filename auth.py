@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import hmac
 import json
@@ -13,8 +14,11 @@ from translations import get_language, t
 
 
 PBKDF2_ITERATIONS = 200_000
+_MIN_PBKDF2_ITERATIONS = 1_000
+_MAX_PBKDF2_ITERATIONS = 2_000_000
 ADMIN_USERNAME_KEY = "auth_admin_username"
 ADMIN_HASH_KEY = "auth_admin_password_hash"
+MUST_CHANGE_PASSWORD_KEY = "auth_must_change_password"
 LOCKOUT_STATE_KEY = "auth_lockout_state"
 MIN_PASSWORD_LENGTH = 8
 MAX_BRUTE_FORCE_ATTEMPTS = 5
@@ -42,11 +46,14 @@ def verify_password(password: str, stored_value: str) -> bool:
         algorithm, iterations, salt_hex, digest_hex = stored_value.split("$", 3)
         if algorithm != "pbkdf2_sha256":
             return False
+        iter_count = int(iterations)
+        if not (_MIN_PBKDF2_ITERATIONS <= iter_count <= _MAX_PBKDF2_ITERATIONS):
+            return False
         expected = hashlib.pbkdf2_hmac(
             "sha256",
             password.encode("utf-8"),
             bytes.fromhex(salt_hex),
-            int(iterations),
+            iter_count,
         ).hex()
         return hmac.compare_digest(expected, digest_hex)
     except Exception:
@@ -66,6 +73,7 @@ def _ensure_default_admin() -> dict:
         changed = True
     if ADMIN_HASH_KEY not in config:
         config[ADMIN_HASH_KEY] = hash_password(DEFAULT_ADMIN_PASSWORD)
+        config[MUST_CHANGE_PASSWORD_KEY] = True
         changed = True
     if changed:
         save_config(config)
@@ -114,12 +122,14 @@ def update_admin_credentials(new_username: str | None = None, new_password: str 
         changed = True
     if new_password is not None:
         config[ADMIN_HASH_KEY] = hash_password(new_password)
+        config[MUST_CHANGE_PASSWORD_KEY] = False
         changed = True
     if changed:
         save_config(config)
     return config
 
 
+@functools.lru_cache(maxsize=1)
 def _lockout_hmac_key() -> bytes:
     host = os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", "unknown")
     user = os.environ.get("USER", os.environ.get("USERNAME", "unknown"))
@@ -161,18 +171,27 @@ def _migrate_lockout_state(raw: dict) -> dict:
     return raw
 
 
+def _penalized_lockout_state() -> dict:
+    locked_until = time.time() + BRUTE_FORCE_BASE_DELAY
+    return {
+        "login": {"attempts": 0, "locked_until": locked_until, "lockout_cycles": 1, "total_attempts": MAX_BRUTE_FORCE_ATTEMPTS},
+        "admin": {"attempts": 0, "locked_until": locked_until, "lockout_cycles": 1, "total_attempts": MAX_BRUTE_FORCE_ATTEMPTS},
+    }
+
+
 def _load_lockout_state():
     empty_state = _migrate_lockout_state({})
     try:
         config = load_config()
         raw = config.get(LOCKOUT_STATE_KEY)
+        if raw is None:
+            return empty_state
         if isinstance(raw, dict) and "hmac" in raw:
             verified = _lockout_verify(raw)
             if verified is not None:
                 return _migrate_lockout_state(verified)
-        if isinstance(raw, dict) and "hmac" not in raw:
-            return _migrate_lockout_state(raw)
-        return empty_state
+            return _penalized_lockout_state()
+        return _penalized_lockout_state()
     except Exception:
         return empty_state
 
@@ -333,10 +352,13 @@ class LoginDialog(tk.Toplevel):
         stored_password_hash = config.get(ADMIN_HASH_KEY, "")
 
         username_ok = verify_username(username, stored_username_hash)
-        password_ok = verify_password(password, stored_password_hash) if username_ok else False
+        password_ok = verify_password(password, stored_password_hash)
 
         if username_ok and password_ok:
             _reset_lockout("login")
+            if config.get(MUST_CHANGE_PASSWORD_KEY):
+                if not show_password_management_dialog(self):
+                    return
             self.result = True
             self.destroy()
         else:

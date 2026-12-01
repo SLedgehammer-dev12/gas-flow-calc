@@ -84,3 +84,30 @@ class TestAppPaths(unittest.TestCase):
     def test_legacy_config_path(self):
         legacy = app_paths.get_legacy_config_path()
         self.assertIn("config.json", legacy)
+
+    def test_save_config_sets_restrictive_permissions_on_posix(self):
+        if os.name != "posix":
+            return
+        with self._patch_env():
+            saved = app_paths.save_config({"language": "tr"})
+            mode = os.stat(saved).st_mode & 0o777
+            self.assertEqual(mode, 0o600)
+
+    def test_legacy_install_dir_migration_strips_sensitive_keys(self):
+        legacy_dir = os.path.join(self.temp_dir.name, "install")
+        os.makedirs(legacy_dir, exist_ok=True)
+        legacy_cfg = os.path.join(legacy_dir, "config.json")
+        with open(legacy_cfg, "w", encoding="utf-8") as f:
+            json.dump({
+                "language": "en",
+                "auth_admin_password_hash": "evil-hash",
+                "github_token": "evil-token",
+                "repo": "evil/repo",
+            }, f)
+
+        with self._patch_env(), patch("app_paths.get_legacy_config_path", return_value=legacy_cfg):
+            loaded = app_paths.load_config()
+            self.assertEqual(loaded.get("language"), "en")
+            self.assertNotIn("auth_admin_password_hash", loaded)
+            self.assertNotIn("github_token", loaded)
+            self.assertNotIn("repo", loaded)

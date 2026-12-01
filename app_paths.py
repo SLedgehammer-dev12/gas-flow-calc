@@ -2,10 +2,12 @@ import json
 import os
 import sys
 import shutil
+import tempfile
 
 
 APP_DIR_NAME = "Gas Flow Calc"
 _LEGACY_APP_DIR_NAMES = ["Gas Flow Calc V6.1"]
+_SENSITIVE_MIGRATION_KEYS = {"github_token", "repo"}
 
 
 def get_app_data_base_dir():
@@ -15,7 +17,7 @@ def get_app_data_base_dir():
         return local or appdata
     if sys.platform == "darwin":
         return os.path.join(os.path.expanduser("~"), "Library", "Application Support")
-    return get_install_dir()
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
 
 
 def get_install_dir():
@@ -28,6 +30,11 @@ def get_app_data_dir():
     base_dir = get_app_data_base_dir()
     path = os.path.join(base_dir, APP_DIR_NAME)
     os.makedirs(path, exist_ok=True)
+    if os.name == "posix":
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
     return path
 
 
@@ -103,9 +110,16 @@ def load_config(defaults=None):
         if not isinstance(loaded, dict):
             continue
 
+        is_install_dir_migration = normalized != os.path.normcase(os.path.abspath(config_path))
+        if is_install_dir_migration:
+            loaded = {
+                k: v for k, v in loaded.items()
+                if not str(k).startswith("auth_") and k not in _SENSITIVE_MIGRATION_KEYS
+            }
+
         config.update(loaded)
 
-        if normalized != os.path.normcase(os.path.abspath(config_path)):
+        if is_install_dir_migration:
             try:
                 save_config(config)
             except Exception:
@@ -118,6 +132,26 @@ def load_config(defaults=None):
 
 def save_config(config):
     config_path = get_config_path()
-    with open(config_path, "w", encoding="utf-8") as f:
-        json.dump(config, f, indent=2, ensure_ascii=False)
+    config_dir = os.path.dirname(config_path)
+    os.makedirs(config_dir, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=config_dir, prefix=".config_", suffix=".tmp", delete=False
+        ) as f:
+            tmp_path = f.name
+            json.dump(config, f, indent=2, ensure_ascii=False)
+        if os.name == "posix":
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+        os.replace(tmp_path, config_path)
+    except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
     return config_path

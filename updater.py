@@ -3,13 +3,14 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import zipfile
 import base64
 from datetime import datetime
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 from app_paths import load_config, save_config
@@ -24,6 +25,18 @@ except Exception:
 GITHUB_API_RELEASES = "https://api.github.com/repos/{repo}/releases/latest"
 GITHUB_BRANCH_ZIP = "https://github.com/{repo}/archive/refs/heads/{branch}.zip"
 GITHUB_RAW_FILE = "https://raw.githubusercontent.com/{repo}/{branch}/{path}"
+
+_ALLOWED_GITHUB_HOSTS = {
+    "github.com",
+    "api.github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "codeload.github.com",
+    "raw.githubusercontent.com",
+}
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
+_MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
 
 DEFAULT_CONFIG = {
     "repo": "SLedgehammer-dev12/gas-flow-calc",
@@ -208,10 +221,14 @@ class Updater:
         self.log = log_callback or (lambda msg, level="INFO": None)
         self.config = _load_config(self.log)
         self.repo = self.config.get("repo", "")
+        if self.repo and not _REPO_RE.match(self.repo):
+            raise ValueError(f"Gecersiz repo yapilandirmasi: {self.repo}")
         self.asset_name_regex = self.config.get("asset_name_regex", r"\.zip$")
         self.private_repo = bool(self.config.get("private_repo", False))
         self.update_mode = self.config.get("update_mode", "releases")
         self.branch = self.config.get("branch", "main")
+        if self.branch and (not _BRANCH_RE.match(self.branch) or ".." in self.branch):
+            raise ValueError(f"Gecersiz branch yapilandirmasi: {self.branch}")
         self.version_source_path = self.config.get("version_source_path", "")
         self.version_regex = self.config.get("version_regex", r'APP_VERSION\s*=\s*"(\d+\.\d+\.\d+)"')
         self.app_subdir_in_zip = self.config.get("app_subdir_in_zip", "")
@@ -223,12 +240,25 @@ class Updater:
             self.github_token = os.environ.get("GITHUB_TOKEN") or ""
         self.last_update_info = None
 
+    @staticmethod
+    def _validate_github_url(url: str) -> str:
+        if not url or not isinstance(url, str) or any(ch in url for ch in ("\r", "\n", "\x00")):
+            raise RuntimeError(f"Guvenlik: Gecersiz guncelleme URL'si: {url}")
+        parsed = urlparse(url.strip())
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme.lower() != "https" or host not in _ALLOWED_GITHUB_HOSTS:
+            raise RuntimeError(f"Guvenlik: Izin verilmeyen guncelleme URL'si: {url}")
+        return url.strip()
+
     def _headers(self, accept: str | None = None, include_auth: bool = True):
         headers = {"User-Agent": "GasFlowCalc-Updater"}
         if accept:
             headers["Accept"] = accept
         if include_auth and self.github_token:
             headers["Authorization"] = f"Bearer {self.github_token}"
+        for k, v in headers.items():
+            if any(ch in str(k) or ch in str(v) for ch in ("\r", "\n", "\x00")):
+                raise ValueError("Gecersiz HTTP header karakteri.")
         return headers
 
     def _clear_invalid_public_token(self):
@@ -292,10 +322,24 @@ class Updater:
         return "'" + str(value).replace("'", "''") + "'"
 
     def _powershell_headers(self, headers):
-        items = [f"{self._ps_quote(key)}={self._ps_quote(value)}" for key, value in headers.items()]
+        items = []
+        for key, value in headers.items():
+            if key.lower() == "authorization":
+                items.append(f"{self._ps_quote(key)}=$env:GFC_AUTH_HEADER")
+            else:
+                items.append(f"{self._ps_quote(key)}={self._ps_quote(value)}")
         return "@{" + ";".join(items) + "}"
 
+    def _powershell_env(self, headers: dict):
+        auth_val = headers.get("Authorization")
+        if not auth_val:
+            return None
+        env = dict(os.environ)
+        env["GFC_AUTH_HEADER"] = auth_val
+        return env
+
     def _powershell_fetch_text(self, url: str, headers: dict, timeout: int):
+        url = self._validate_github_url(url)
         command = (
             "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
             "$ProgressPreference='SilentlyContinue'; "
@@ -310,12 +354,14 @@ class Updater:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            env=self._powershell_env(headers),
             timeout=max(30, int(timeout) + 15),
             check=True,
         )
         return result.stdout
 
     def _powershell_download_to_path(self, url: str, headers: dict, destination_path: str, timeout: int):
+        url = self._validate_github_url(url)
         command = (
             "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
             "$ProgressPreference='SilentlyContinue'; "
@@ -328,19 +374,33 @@ class Updater:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            env=self._powershell_env(headers),
             timeout=max(60, int(timeout) + 30),
             check=True,
         )
 
+    @staticmethod
+    def _curl_stdin_config(headers: dict) -> str:
+        lines = []
+        for key, value in headers.items():
+            safe_val = f"{key}: {value}".replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'header = "{safe_val}"')
+        return "\n".join(lines) + ("\n" if lines else "")
+
     def _curl_fetch_text(self, url: str, timeout: int, headers: dict | None = None):
+        url = self._validate_github_url(url)
         if headers is None:
             headers = self._headers()
-        command = ["curl", "--silent", "--max-time", str(int(timeout))]
-        for key, value in headers.items():
-            command.extend(["-H", f"{key}: {value}"])
-        command.append(url)
+        command = [
+            "curl", "--silent", "--show-error", "--fail",
+            "--proto", "=https", "--tlsv1.2",
+            "--max-time", str(int(timeout)),
+            "--config", "-",
+            "--", url,
+        ]
         result = subprocess.run(
             command,
+            input=self._curl_stdin_config(headers),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -350,18 +410,20 @@ class Updater:
         return result.stdout
 
     def _curl_download_to_path(self, url: str, destination_path: str, timeout: int, headers: dict | None = None):
+        url = self._validate_github_url(url)
         if headers is None:
             headers = self._headers()
-        header_args = []
-        for key, value in headers.items():
-            header_args.extend(["-H", f"{key}: {value}"])
-        command = (
-            ["curl", "--silent", "--max-time", str(int(timeout)),
-             "--output", destination_path]
-            + header_args + [url]
-        )
+        command = [
+            "curl", "--silent", "--show-error", "--fail",
+            "--proto", "=https", "--tlsv1.2",
+            "--max-time", str(int(timeout)),
+            "--config", "-",
+            "--output", destination_path,
+            "--", url,
+        ]
         subprocess.run(
             command,
+            input=self._curl_stdin_config(headers),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -382,6 +444,7 @@ class Updater:
             return False
 
     def _read_url_text(self, url: str, accept: str | None = None, timeout: int = 10):
+        url = self._validate_github_url(url)
         headers = self._headers(accept)
         if ssl is None:
             if os.name == "nt":
@@ -424,7 +487,8 @@ class Updater:
     def _default_download_path(self, file_name: str):
         tmp_dir = os.path.join(tempfile.gettempdir(), "gas_flow_calc_updates")
         os.makedirs(tmp_dir, exist_ok=True)
-        return os.path.join(tmp_dir, file_name)
+        safe_name = os.path.basename(file_name) or "update.bin"
+        return os.path.join(tmp_dir, safe_name)
 
     def _get_selected_release_asset(self, assets):
         pattern = re.compile(self.asset_name_regex, re.IGNORECASE)
@@ -528,6 +592,7 @@ class Updater:
         browser_download_url = asset_info.get("browser_download_url")
         if not browser_download_url:
             return None
+        browser_download_url = self._validate_github_url(browser_download_url)
 
         expected_size = asset_info.get("size")
         content_type = asset_info.get("content_type", "")
@@ -628,13 +693,8 @@ class Updater:
         with open(file_path, "wb") as f:
             f.write(data)
 
-        computed_hash = hashlib.sha256(data).hexdigest()
-        self.log(f"Indirme tamamlandi: {file_path} (SHA256: {computed_hash[:16]}...)")
-
-        asset_checksum = asset_info.get("checksum") or (asset_info.get("node_id", "") + str(asset_info.get("size", "")))
-        if asset_checksum:
-            self.log(f"Dosya hash bilgisi referans olarak kaydedildi.")
-
+        self._verify_file_hash(file_path, asset_info)
+        self.log(f"Indirme tamamlandi: {file_path}")
         return file_path
 
     def _verify_file_hash(self, file_path, asset_info):
@@ -648,9 +708,21 @@ class Updater:
         self.log(f"Dosya SHA256: {computed[:16]}...")
         expected = asset_info.get("expected_sha256")
         if expected and computed.lower() != expected.lower():
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
             raise RuntimeError(
                 f"Hash uyusmazligi! Beklenen: {expected[:16]}..., Hesaplanan: {computed[:16]}..."
             )
+        if not expected:
+            self.log("Uyari: Release aciklamasinda SHA256 ozeti bulunamadi.", level="WARNING")
+            if self.config.get("require_sha256", False):
+                try:
+                    os.remove(file_path)
+                except OSError:
+                    pass
+                raise RuntimeError("Guvenlik: SHA256 dogrulama ozeti zorunlu ancak release icinde bulunamadi.")
         return computed
 
     def apply_update_from_zip(self, zip_path: str, target_dir: str):
@@ -661,60 +733,69 @@ class Updater:
 
         self.log(f"Guncelleme uygulaniyor: {zip_path}")
 
-        tmp_root = os.path.join(tempfile.gettempdir(), "gas_flow_calc_updates", "extract")
-        if os.path.isdir(tmp_root):
-            try:
-                shutil.rmtree(tmp_root)
-            except Exception:
-                pass
-        os.makedirs(tmp_root, exist_ok=True)
-
+        tmp_root = tempfile.mkdtemp(prefix="gas_flow_calc_update_")
         tmp_root_abs = os.path.abspath(tmp_root)
 
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            for entry in zf.infolist():
-                target_path = os.path.abspath(os.path.join(tmp_root, entry.filename))
-                if not target_path.startswith(tmp_root_abs + os.sep) and target_path != tmp_root_abs:
-                    raise RuntimeError(
-                        f"Guvenlik: Zip dosyasi path traversal iceriyor. Reddedilen entry: {entry.filename}"
-                    )
-            zf.extractall(tmp_root)
-
-        entries = os.listdir(tmp_root)
-        extracted_root = tmp_root
-        if len(entries) == 1 and os.path.isdir(os.path.join(tmp_root, entries[0])):
-            extracted_root = os.path.join(tmp_root, entries[0])
-
-        source_dir = extracted_root
-        if self.app_subdir_in_zip:
-            candidate = os.path.join(extracted_root, self.app_subdir_in_zip)
-            if os.path.isdir(candidate):
-                source_dir = candidate
-            else:
-                self.log(f"Uyari: app_subdir_in_zip bulunamadi: {candidate}", level="WARNING")
-
-        parent = os.path.dirname(target_dir.rstrip("/\\"))
-        base = os.path.basename(target_dir.rstrip("/\\"))
-        backup_dir = os.path.join(parent, f"{base}_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
-        self.log(f"Yedek olusturuluyor: {backup_dir}")
-
-        def ignore_patterns(_src, names):
-            return {name for name in names if name in self.exclude_on_apply}
-
-        shutil.copytree(target_dir, backup_dir, ignore=ignore_patterns)
         try:
-            self._copy_over(source_dir, target_dir)
-        except Exception as e:
-            self.log(f"Guncelleme uygulanirken hata olustu, geri yukleme baslatiliyor: {e}", level="ERROR")
-            try:
-                self._rollback_update(backup_dir, target_dir)
-                self.log("Geri yukleme tamamlandi.", level="INFO")
-            except Exception as rollback_err:
-                self.log(f"Geri yukleme sirasinda kritik hata: {rollback_err}", level="CRITICAL")
-            raise RuntimeError(f"Guncelleme uygulanamadi. Geri yukleme denendi. Hata: {e}") from e
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                total_size = 0
+                for entry in zf.infolist():
+                    if stat.S_ISLNK(entry.external_attr >> 16):
+                        raise RuntimeError(
+                            f"Guvenlik: Zip dosyasi symlink iceriyor. Reddedilen entry: {entry.filename}"
+                        )
+                    target_path = os.path.abspath(os.path.join(tmp_root, entry.filename))
+                    if os.path.commonpath([tmp_root_abs, target_path]) != tmp_root_abs:
+                        raise RuntimeError(
+                            f"Guvenlik: Zip dosyasi path traversal iceriyor. Reddedilen entry: {entry.filename}"
+                        )
+                    total_size += max(0, entry.file_size)
+                    if total_size > _MAX_ZIP_UNCOMPRESSED_BYTES:
+                        raise RuntimeError("Guvenlik: Zip dosyasi maksimum izin verilen boyutu asiyor.")
+                zf.extractall(tmp_root)
 
-        self.log("Guncelleme basariyla uygulandi. Uygulamayi yeniden baslatmaniz onerilir.")
-        return {"backup_dir": backup_dir}
+            entries = os.listdir(tmp_root)
+            extracted_root = tmp_root
+            if len(entries) == 1 and os.path.isdir(os.path.join(tmp_root, entries[0])):
+                extracted_root = os.path.join(tmp_root, entries[0])
+
+            source_dir = extracted_root
+            if self.app_subdir_in_zip:
+                extracted_root_abs = os.path.abspath(extracted_root)
+                candidate = os.path.abspath(os.path.join(extracted_root, self.app_subdir_in_zip))
+                if os.path.commonpath([extracted_root_abs, candidate]) != extracted_root_abs:
+                    raise RuntimeError(
+                        f"Guvenlik: app_subdir_in_zip kok dizin disina cikiyor: {self.app_subdir_in_zip}"
+                    )
+                if os.path.isdir(candidate):
+                    source_dir = candidate
+                else:
+                    self.log(f"Uyari: app_subdir_in_zip bulunamadi: {candidate}", level="WARNING")
+
+            parent = os.path.dirname(target_dir.rstrip("/\\"))
+            base = os.path.basename(target_dir.rstrip("/\\"))
+            backup_dir = os.path.join(parent, f"{base}_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+            self.log(f"Yedek olusturuluyor: {backup_dir}")
+
+            def ignore_patterns(_src, names):
+                return {name for name in names if name in self.exclude_on_apply}
+
+            shutil.copytree(target_dir, backup_dir, ignore=ignore_patterns)
+            try:
+                self._copy_over(source_dir, target_dir)
+            except Exception as e:
+                self.log(f"Guncelleme uygulanirken hata olustu, geri yukleme baslatiliyor: {e}", level="ERROR")
+                try:
+                    self._rollback_update(backup_dir, target_dir)
+                    self.log("Geri yukleme tamamlandi.", level="INFO")
+                except Exception as rollback_err:
+                    self.log(f"Geri yukleme sirasinda kritik hata: {rollback_err}", level="CRITICAL")
+                raise RuntimeError(f"Guncelleme uygulanamadi. Geri yukleme denendi. Hata: {e}") from e
+
+            self.log("Guncelleme basariyla uygulandi. Uygulamayi yeniden baslatmaniz onerilir.")
+            return {"backup_dir": backup_dir}
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
 
     def _rollback_update(self, backup_dir: str, target_dir: str):
         if not os.path.isdir(backup_dir):

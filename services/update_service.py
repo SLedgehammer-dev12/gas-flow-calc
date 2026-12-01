@@ -1,6 +1,9 @@
 import os
+import subprocess
+import sys
 from tkinter import messagebox, filedialog
 from app_paths import get_config_path, get_install_dir, load_config, save_config
+from auth import prompt_for_admin_password
 from release_metadata import APP_VERSION
 from translations import t
 from updater import Updater, _obfuscate_token, _deobfuscate_token
@@ -95,27 +98,35 @@ class UpdateService:
     def _get_filename(self, asset_info):
         return asset_info.get("name", None)
 
-    def _open_folder(self, filepath):
-        import subprocess
-        folder = os.path.dirname(os.path.abspath(filepath))
+    def _open_path(self, path):
         try:
-            subprocess.Popen(["open", folder])
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            elif sys.platform == "win32":
+                os.startfile(path)
+            else:
+                subprocess.Popen(["xdg-open", path])
         except Exception:
-            try:
-                os.startfile(folder)
-            except Exception:
-                pass
+            pass
+
+    def _open_folder(self, filepath):
+        folder = os.path.dirname(os.path.abspath(filepath))
+        self._open_path(folder)
 
     def open_config(self):
+        if not prompt_for_admin_password(self.app.root):
+            return
         cfg_path = get_config_path()
         if not os.path.exists(cfg_path):
             save_config(load_config())
         if os.path.exists(cfg_path):
-            os.startfile(cfg_path)
+            self._open_path(cfg_path)
         else:
             messagebox.showinfo("Bilgi", f"Yapilandirma dosyasi bulunamadi: {cfg_path}")
 
     def apply_update_from_file(self):
+        if not prompt_for_admin_password(self.app.root):
+            return
         path = filedialog.askopenfilename(filetypes=[("Zip Files", "*.zip")])
         if not path:
             return
