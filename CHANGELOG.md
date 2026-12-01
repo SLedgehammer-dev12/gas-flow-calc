@@ -1,5 +1,21 @@
 # Changelog
 
+## 6.7.4
+
+### Calculation Engine & Physics
+- **EOS (`eos/models.py`, `eos/solver.py`)**: Fixed SRK cubic polynomial coefficients, clamped `acos` domain near double roots, and replaced invalid `CV0MASS` calls with Mayer's relation (`Cp - R/MW`).
+- **GERG-88 (`calculations.py`)**: Fixed 1000x density error (`pygerg.sgerg` returns `kmol/m³`), updated calorific lookup to ISO 6976 0°C/1 atm values with canonical key normalization, and enabled fallback warnings.
+- **Empirical Models (`flow/utils.py`)**: Rewrote Weymouth, Panhandle A, and Panhandle B in standard metric form with `P_in <= P_out` guards, `MIN_PRESSURE_PA` floor, and aligned `EROSION_C_FACTORS` material keys.
+- **Solvers & Units (`calculations.py`, `constants.py`, `pipe/selector.py`)**: Added `lb/s` & `lb/h` conversion, fixed `advanced_mode` max-length `L=0` check, guarded `ThreadPoolExecutor(max_workers=0)`, selected largest-ID min-diameter fallback with `weight_per_m`, made `convert_temperature_to_k` case-insensitive, and validated positive design inputs.
+
+### Security & Updater Hardening
+- **Updater (`updater.py`, `services/update_service.py`)**: Enforced SHA-256 verification on the primary `urlopen` download path, validated `repo`/`branch`/HTTPS GitHub URLs, prevented CLI token leakage in `curl` & PowerShell, hardened ZIP extraction (symlink rejection, Zip Slip, `app_subdir_in_zip`, 500 MB cap), and gated `open_config()` / `apply_update_from_file()` behind admin auth with cross-platform open support.
+- **Auth & Config (`auth.py`, `app_paths.py`)**: Forced password change on default `admin`/`123456` credentials, eliminated login username timing side-channel, made lockout fail closed on tampered/unsigned HMAC, added Linux XDG path & POSIX `0o700`/`0o600` atomic `save_config()`, and stripped sensitive keys during install-dir migration.
+
+### UI, Validation, Translations & Performance
+- **Validation & State (`controllers.py`, `state_manager.py`, `main.py`, `ui/`)**: Validated pressure/temperature in SI after conversion, integrated `ball_valve_kv` into `total_k`, fixed raw-dict gas labels & `opt_weight`/`fast_calc` restoration, removed `TEntry` `TclError` bindings, preserved `flow_type` visibility binding, synced `is_calculating`, surfaced `phase_info` warnings, pruned 59 unused keys, and achieved 100% TR/EN translation parity.
+- **Performance & Cleanup**: Eliminated redundant eager `detect_phase` calls, cached `get_pure_component_props`, removed unused `assets/` and legacy `config.json` dirs, and split dev/benchmark dependencies into `requirements-dev.txt`.
+
 ## 6.7.3
 
 ### Unified Max-Length Solver (Advanced Mode)

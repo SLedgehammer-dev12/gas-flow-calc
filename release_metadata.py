@@ -1,7 +1,39 @@
 APP_NAME = "Gas Flow Calc"
-APP_VERSION = "6.7.3"
+APP_VERSION = "6.7.4"
 
 RELEASE_NOTES = {
+    "6.7.4": {
+        "tr": """6.7.4 ile gelen duzeltmeler ve iyilestirmeler:
+
+HESAP MOTORU & FIZIK DOGRULUGU:
+- SRK EOS kubik polinom katsayilari ve ideal gaz Cp/Cv (Mayer bagintisi) duzeltildi.
+- GERG-88 yogunluk (kmol/m3 -> kg/m3) ve 0C/1 atm isil deger tablosu duzeltildi.
+- Weymouth, Panhandle A/B empirik akis modelleri standart metrik formullerle yenilendi.
+- lb/s & lb/h kutlesel debi donusumu, Gelismis Mod max-length L=0 kontrolu ve min-cap fallback duzeltildi.
+
+GUVENLIK & GUNCELLEME:
+- Ana indirme yolunda SHA-256 dogrulamasi, GitHub HTTPS URL allowlist, guvenli curl/PowerShell ve ZIP symlink/traversal korumasi eklendi.
+- Varsayilan admin sifresi icin ilk giriste sifre degisimi, sabit zamanli giris ve fail-closed lockout eklendi.
+
+ARAYUZ, CEVIRI & PERFORMANS:
+- Birim donusumu sonrasi SI validasyon, kuresel vana Kv->K entegrasyonu ve TR/EN ceviri esitligi saglandi.
+- CoolProp/termo onbellek optimizasyonu ile test ve hesaplama sureleri ~%40 hizlandirildi.""",
+        "en": """Fixes and improvements introduced in 6.7.4:
+
+CALCULATION ENGINE & PHYSICS:
+- Fixed SRK EOS cubic polynomial coefficients and ideal-gas Cp/Cv via Mayer's relation.
+- Fixed GERG-88 molar density units (kmol/m3 -> kg/m3) and 0C/1 atm calorific lookup table.
+- Rewrote Weymouth, Panhandle A/B empirical models using standard metric formulations.
+- Fixed lb/s & lb/h mass flow conversion, Advanced Mode max-length L=0 check, and min-diameter fallback.
+
+SECURITY & UPDATER:
+- Added SHA-256 verification on primary download path, GitHub HTTPS URL allowlist, hardened curl/PowerShell, and ZIP symlink/traversal guards.
+- Enforced default password rotation on first login, constant-time login checks, and fail-closed lockout state.
+
+UI, TRANSLATIONS & PERFORMANCE:
+- Added post-conversion SI validation, ball valve Kv-to-K integration, and full TR/EN translation parity.
+- Eliminated redundant CoolProp phase flashes and cached pure-component lookups (~40% faster suite).""",
+    },
     "6.7.3": {
         "tr": """6.7.3 ile gelen yenilikler:
 
