@@ -10,7 +10,7 @@ def show_graphs(container, result, app=None):
         return
 
     try:
-        import matplotlib.pyplot as plt
+        from matplotlib.figure import Figure
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
     except ImportError:
         if app:
@@ -48,8 +48,10 @@ def show_graphs(container, result, app=None):
     bg_color = colors["bg"]
     text_color = colors["txt_dark"]
 
-    # Figür oluştur
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(6, 5), sharex=True)
+    # Figür oluştur (pyplot/MacOSX backend çakışmasını önlemek için OO Figure API)
+    fig = Figure(figsize=(6, 5))
+    ax1 = fig.add_subplot(2, 1, 1)
+    ax2 = fig.add_subplot(2, 1, 2, sharex=ax1)
     
     # Arka plan renklerini ayarla
     fig.patch.set_facecolor(bg_color)
@@ -82,16 +84,12 @@ def show_graphs(container, result, app=None):
     for spine in ax2.spines.values():
         spine.set_color(grid_color)
 
-    plt.tight_layout()
+    fig.tight_layout()
     try:
         canvas = FigureCanvasTkAgg(fig, master=container)
         canvas.draw()
         canvas.get_tk_widget().pack(fill="both", expand=True)
     except Exception as e:
-        plt.close(fig)
         if app:
             app.log_message(f"Grafikler: Canvas olusturma hatasi: {e}", level="ERROR")
         return
-
-    # Figürü bellekten temizle
-    plt.close(fig)
