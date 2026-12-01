@@ -100,6 +100,7 @@ class TestControllersCoverage:
 
     def test_prepare_inputs_comp_type_mass(self, controller):
         """comp_type=mass_percent triggers mass_to_mole_fraction."""
+        controller.calculator.mass_to_mole_fraction.return_value = {"Methane": 0.94, "Ethane": 0.06}
         ui_state = {
             "gas_components": {"METHANE": "0.9", "ETHANE": "0.1"},
             "comp_type": "Kütle %",
@@ -108,11 +109,10 @@ class TestControllersCoverage:
             "len_val": "100", "diam_val": "100", "thick_val": "5",
         }
         result, errors = controller.prepare_inputs(ui_state)
-        if result:
-            assert "mole_fractions" in result
-        else:
-            # mass_to_mole_fraction might return empty if mock not set up
-            pass
+        assert errors is None
+        assert result is not None
+        controller.calculator.mass_to_mole_fraction.assert_called_once()
+        assert result["mole_fractions"] == {"Methane": 0.94, "Ethane": 0.06}
 
 
 # ── reporting.py ──────────────────────────────────────────────────────────────

@@ -1,4 +1,3 @@
-import os
 import csv
 from tkinter import filedialog, messagebox
 from translations import t
@@ -13,10 +12,14 @@ class ReportService:
             defaultextension=".txt",
             filetypes=[("Text Files", "*.txt")],
         )
-        if path:
+        if not path:
+            return
+        try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(self.app.results_panel.get_report())
             messagebox.showinfo(t("dialog_success"), t("report_saved"))
+        except Exception as e:
+            messagebox.showerror(t("dialog_error"), str(e))
 
     def export_profile_to_csv(self):
         last_result = getattr(self.app, "last_result", None)

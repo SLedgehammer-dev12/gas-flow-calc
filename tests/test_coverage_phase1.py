@@ -108,7 +108,7 @@ def test_single_phase_zero_density_with_log():
     logs = []
     result = single_phase_segment_loss(10, 0, 1e-5, 100, 0.1, 0.01, 0.0, 0, log_callback=lambda msg, **kw: logs.append(msg))
     assert result["dp_total"] == 0.0
-    assert len(logs) >= 0
+    assert len(logs) > 0
 
 
 def test_single_phase_zero_velocity():

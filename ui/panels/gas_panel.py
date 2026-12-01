@@ -221,19 +221,7 @@ class GasPanel(ttk.LabelFrame):
         diff = total - 100.0
         sign = "+" if diff > 0 else ""
 
-        msg = t("gas_composition_warning",
-            f"\u26a0\ufe0f GAZ BILESIMI UYARISI\n\n"
-            f"Girilen gaz bilesimi toplami: {total:.2f}%\n"
-            f"Fark: {sign}{diff:.2f}%\n\n"
-            f"Hesaplamaya devam etmek ister misiniz?\n\n"
-            f"'Evet' secerseniz:\n"
-            f"  \u2022 Bilesenler agirlikli ortalamalarina gore\n"
-            f"    %100'e normalize edilecek.\n"
-            f"  \u2022 Orijinal oranlar korunacak.\n\n"
-            f"'Hayir' secerseniz:\n"
-            f"  \u2022 Hesaplama iptal edilecek.\n"
-            f"  \u2022 Degerleri manuel duzeltebilirsiniz."
-        )
+        msg = t("gas_composition_warning_body").format(total=total, sign=sign, diff=diff)
 
         user_choice = messagebox.askyesno(t("gas_composition_check_title", "Gaz Bilesimi Kontrolu"), msg, icon="warning")
 

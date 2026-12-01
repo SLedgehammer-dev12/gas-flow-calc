@@ -181,6 +181,7 @@ class ResultsPanel(ttk.Frame):
 
     def set_calculating(self, state):
         self.widgets['is_calculating'] = state
+        self.app.is_calculating = state
         self.widgets['progress_canvas'].config(cursor="wait" if state else "")
 
     def set_progress(self, value, text=None):

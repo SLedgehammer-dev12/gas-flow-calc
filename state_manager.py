@@ -47,8 +47,12 @@ class StateManager:
         try:
             path = filedialog.askopenfilename(filetypes=[("JSON Files", "*.json")])
             if path:
+                if os.path.getsize(path) > 1_048_576:
+                    raise ValueError("Proje dosyasi 1 MB sinirini asiyor.")
                 with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
+                if not isinstance(data, dict):
+                    raise ValueError("Gecersiz proje dosyasi formati.")
                 self.set_ui_state(data)
                 messagebox.showinfo(t("dialog_success"), t("project_loaded"))
         except Exception as e:
@@ -86,26 +90,32 @@ class StateManager:
         }
 
     def set_ui_state(self, data):
+        if not isinstance(data, dict):
+            return
         for widget in self.app.gas_list_inner.winfo_children():
             widget.destroy()
         self.app.gas_components.clear()
 
-        for gas_id, val in data.get("gas_components", {}).items():
-            var = tk.StringVar(value=str(val))
-            self.app.gas_components[gas_id] = var
+        raw_gases = data.get("gas_components", {})
+        if isinstance(raw_gases, dict):
+            for gas_id, val in list(raw_gases.items())[:50]:
+                if gas_id not in COOLPROP_GASES:
+                    continue
+                var = tk.StringVar(value=str(val))
+                self.app.gas_components[gas_id] = var
 
-            gas_name = next((v for k, v in COOLPROP_GASES.items() if k == gas_id), gas_id)
+                gas_name = COOLPROP_GASES.get(gas_id, {}).get("name", gas_id)
 
-            row_frame = ttk.Frame(self.app.gas_list_inner)
-            row_frame.pack(fill="x", pady=2)
-            ttk.Label(row_frame, text=gas_name, width=25).pack(side="left")
+                row_frame = ttk.Frame(self.app.gas_list_inner)
+                row_frame.pack(fill="x", pady=2)
+                ttk.Label(row_frame, text=gas_name, width=25).pack(side="left")
 
-            entry = ttk.Entry(row_frame, textvariable=var, width=8)
-            entry.pack(side="left", padx=5)
-            entry.bind("<KeyRelease>", lambda e: self.app.update_gas_total())
-            var.trace_add("write", lambda *args: self.app.update_gas_total())
+                entry = ttk.Entry(row_frame, textvariable=var, width=8)
+                entry.pack(side="left", padx=5)
+                entry.bind("<KeyRelease>", lambda e: self.app.update_gas_total())
+                var.trace_add("write", lambda *args: self.app.update_gas_total())
 
-            ttk.Button(row_frame, text="X", width=3, command=lambda gid=gas_id, w=row_frame: self.app.remove_gas(gid, w)).pack(side="left")
+                ttk.Button(row_frame, text="X", width=3, command=lambda gid=gas_id, w=row_frame: self.app.remove_gas(gid, w)).pack(side="left")
 
         self.app.update_gas_total()
 
@@ -121,6 +131,10 @@ class StateManager:
         self.app.flow_type.set(data.get("flow_type", FLOW_MODE_INCOMPRESSIBLE))
         self.app.material_combo.set(data.get("material", "API 5L Grade B"))
         self.app._on_material_changed()
+        if hasattr(self.app, "opt_weight_var"):
+            self.app.opt_weight_var.set(bool(data.get("opt_weight", False)))
+        if hasattr(self.app, "fast_calc_var"):
+            self.app.fast_calc_var.set(bool(data.get("fast_calc", True)))
         if "smys_val" in data:
             self.app.smys_var.set(data["smys_val"])
         nps_val = data.get("nps_val", "")
@@ -145,9 +159,10 @@ class StateManager:
         self.app.advanced_mode.set(data.get("advanced_mode", False))
 
         fit_data = data.get("fitting_counts", {})
-        for name, val in fit_data.items():
-            if name in self.app.fitting_counts:
-                self.app.fitting_counts[name].set(val)
+        if isinstance(fit_data, dict):
+            for name, val in fit_data.items():
+                if name in self.app.fitting_counts:
+                    self.app.fitting_counts[name].set(val)
 
         self.app.update_ui_visibility()
 

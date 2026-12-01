@@ -1,44 +1,29 @@
 import tkinter as tk
-import json
 from datetime import datetime
-from tkinter import ttk, messagebox, filedialog, Menu, simpledialog
+from tkinter import ttk, messagebox, Menu
 from tkinter.scrolledtext import ScrolledText
 import threading
 import queue
 import time
-import math
 import os
-import webbrowser
 import sys
 
 # Modüler importlar
 from auth import prompt_for_admin_password, prompt_for_login, show_password_management_dialog
-from app_paths import get_config_path, get_install_dir, get_session_file_path, load_config, save_config
-from constants import convert_pressure_to_pa, convert_temperature_to_k
-from release_metadata import APP_VERSION, get_release_notes, get_release_notes_title, get_versioned_exe_name
-from data import COOLPROP_GASES, PIPE_MATERIALS, PIPE_ROUGHNESS, FITTING_K_FACTORS, ASME_B36_10M_DATA, GAS_PRESETS
+from app_paths import load_config, save_config
+from release_metadata import APP_VERSION, get_release_notes, get_release_notes_title
+from data import ASME_B36_10M_DATA
 from calculations import GasFlowCalculator
 from controllers import GasFlowController
 from reporting import format_max_length_report, format_min_diameter_report, format_pressure_drop_report
-from updater import Updater, _obfuscate_token
-from translations import t, t_fitting, set_language, get_language, get_fitting_name_tr
-from ui.widgets import ToolTip, ValidationHelper, ValidatedEntry
+from updater import Updater
+from translations import t, set_language, get_language
+from ui.widgets import ValidationHelper
 from ui.dialogs import show_about, show_user_guide, show_program_details
 from ui.schematic import SchematicDrawer
 from ui.graphs import show_graphs
-from flow_utils import (
-    FLOW_MODE_COMPRESSIBLE,
-    FLOW_MODE_INCOMPRESSIBLE,
-    get_flow_mode_label,
-    normalize_flow_mode,
-)
-from target_utils import (
-    TARGET_PRESSURE_DROP,
-    TARGET_MAX_LENGTH,
-    TARGET_MIN_DIAMETER,
-    get_calc_target_label,
-    normalize_calc_target,
-)
+from flow_utils import FLOW_MODE_COMPRESSIBLE, normalize_flow_mode
+from target_utils import TARGET_PRESSURE_DROP, TARGET_MAX_LENGTH, TARGET_MIN_DIAMETER
 from ui.panels.gas_panel import GasPanel
 from ui.panels.process_panel import ProcessPanel
 from ui.panels.pipe_panel import PipePanel
@@ -104,7 +89,7 @@ class GasFlowCalculatorApp:
 
         # Hesaplama Motoru
         self.calculator = GasFlowCalculator()
-        self.controller = GasFlowController()
+        self.controller = GasFlowController(calculator=self.calculator)
         self.calculator.set_log_callback(self.log_message)
         # Güncelleme yöneticisi
         self.updater = Updater(self.log_message)
@@ -120,7 +105,6 @@ class GasFlowCalculatorApp:
         self.gas_components = {}
         self.fitting_counts = {}
         self.ball_valve_kv = tk.DoubleVar(value=0.0)
-        self.ball_valve_cv = tk.DoubleVar(value=0.0)
         self.advanced_mode = tk.BooleanVar(value=False)
         self.log_queue = queue.Queue()
         self.calc_queue = queue.Queue()
@@ -315,15 +299,20 @@ class GasFlowCalculatorApp:
     def validate_float(self, event):
         """Eski stil doğrulama - geriye uyumluluk için korundu."""
         widget = event.widget
+        if isinstance(widget, ttk.Entry):
+            return
         try:
-            # Virgül desteği ekle
             value_str = widget.get()
             normalized = ValidationHelper.normalize_number(value_str)
             val = float(normalized)
-            if val < 0: raise ValueError
+            if val < 0:
+                raise ValueError
             widget.config(bg="white")
-        except ValueError:
-            widget.config(bg="#ffe6e6")  # Hata durumunda hafif kırmızı
+        except (ValueError, tk.TclError):
+            try:
+                widget.config(bg="#ffe6e6")
+            except tk.TclError:
+                pass
 
     def create_main_layout(self):
         # Ana Notebook (Sekmeler)
@@ -342,31 +331,6 @@ class GasFlowCalculatorApp:
 
         # Alt Bilgi / Butonlar
         self.create_footer()
-        
-        # Validasyon Bağlamaları (ValidatedEntry için otomatik, diğerleri için eski stil)
-        # Not: ValidatedEntry kendi bağlamalarını yapar
-        self.root.bind_class("TEntry", "<FocusOut>", self.validate_float)
-        self.root.bind_class("TEntry", "<KeyRelease>", self._on_entry_key_release)
-    
-    def _on_entry_key_release(self, event):
-        """Tuş bırakıldığında hızlı doğrulama."""
-        widget = event.widget
-        if isinstance(widget, ValidatedEntry):
-            return  # ValidatedEntry kendi doğrulamasını yapar
-        
-        try:
-            value_str = widget.get()
-            if not value_str.strip():
-                widget.config(bg="white")
-                return
-            normalized = ValidationHelper.normalize_number(value_str)
-            val = float(normalized)
-            if val < 0:
-                widget.config(bg="#ffe6e6")
-            else:
-                widget.config(bg="white")
-        except ValueError:
-            widget.config(bg="#ffe6e6")
 
     def create_calc_tab_content(self, parent):
         # PanedWindow (Ayırıcı)
@@ -429,8 +393,8 @@ class GasFlowCalculatorApp:
         # Hesaplama hedefi değiştiğinde şemayı güncelle
         self.calc_target.trace_add("write", lambda *args: self._on_target_or_input_change())
         
-        # Akış tipi değiştiğinde şemayı güncelle
-        self.flow_type.bind("<<ComboboxSelected>>", self._on_target_or_input_change)
+        # Akış tipi değiştiğinde şemayı güncelle (ProcessPanel bağlamasını koru)
+        self.flow_type.bind("<<ComboboxSelected>>", self._on_target_or_input_change, add="+")
         
         # Basınç/Sıcaklık/Debi değişkenleri için trace
         self.p_in_var.trace_add("write", self._schedule_schematic_update)
@@ -640,6 +604,8 @@ class GasFlowCalculatorApp:
 
     # --- HESAPLAMA BAŞLATMA ---
     def start_calculation(self):
+        if getattr(self, "is_calculating", False):
+            return
         # 1. Gaz Bileşimi Kontrolü
         is_exact, total, mole_fractions, confirmed, error_msg = self.check_gas_composition()
         
@@ -654,9 +620,9 @@ class GasFlowCalculatorApp:
         if not is_exact:
             normalization_info = {
                 "original_total": total,
-                "message": t("normalization_message", f"Gaz bileşimi %{total:.2f} idi, %100'e normalize edildi.")
+                "message": t("normalization_message").format(total=total),
             }
-            self.log_message(t("log_normalization", f"Gaz bileşimi normalize edildi: %{total:.2f} → %100"), level="WARNING")
+            self.log_message(t("log_normalization").format(total=total), level="WARNING")
 
         # 2. Verileri Topla — Controller üzerinden
         ui_state = self.get_ui_state()
@@ -673,11 +639,12 @@ class GasFlowCalculatorApp:
         inputs["normalization_info"] = normalization_info
 
         # 3. Arayüzü Kilitle ve Progress Başlat
+        self._active_calc_target = inputs["target"]
         self.results_panel.set_calculating(True)
         self.schematic_state = "calculating"
         self.update_progress(0, "Baslatiliyor...")
         self.refresh_schematic()
-        self._update_footer("Hesaplaniyor...")
+        self._update_footer("Hesaplanıyor...")
         self._calc_start_time = time.time()
         
         self.results_panel.clear_report()
@@ -697,30 +664,6 @@ class GasFlowCalculatorApp:
         self.progress.is_calculating = self.results_panel.widgets['is_calculating']
         self.progress.start_animation()
 
-    def get_float_value(self, var, default=0.0):
-        """DoubleVar veya StringVar'dan normalize edilmiş float değer al."""
-        try:
-            # Önce doğrudan get() dene (DoubleVar için)
-            val = var.get()
-            if isinstance(val, (int, float)):
-                return float(val)
-            # String ise normalize et
-            return ValidationHelper.parse_float(str(val), default=default) or default
-        except (tk.TclError, ValueError, AttributeError):
-            return default
-    
-    def get_int_value(self, var, default=0):
-        """IntVar veya StringVar'dan normalize edilmiş int değer al."""
-        try:
-            val = var.get()
-            if isinstance(val, int):
-                return val
-            if isinstance(val, float):
-                return int(val)
-            return ValidationHelper.parse_int(str(val), default=default) or default
-        except (tk.TclError, ValueError, AttributeError):
-            return default
-    
     def run_calculation_thread(self, inputs):
         try:
             # Kullanicidan gelen mole_fractions degisti mi kontrol et
@@ -757,13 +700,13 @@ class GasFlowCalculatorApp:
             
             if status == "SUCCESS":
                 elapsed_ms = int((time.time() - getattr(self, '_calc_start_time', 0)) * 1000)
-                self._update_footer("Tamamlandi", calc_time_ms=elapsed_ms)
+                self._update_footer("Tamamlandı", calc_time_ms=elapsed_ms)
                 self.results_panel.clear_report()
                 self.results_panel.append_report(data['report'])
                 self.last_result = data['result'] # Sonucu sakla
                 
                 # Minimum Cap modunda hesaplanan boru bilgilerini arayuze senkronize et
-                target = self.calc_target.get()
+                target = getattr(self, "_active_calc_target", self.calc_target.get())
                 if target == TARGET_MIN_DIAMETER and data['result'].get('selected_pipe'):
                     p = data['result']['selected_pipe']
                     
@@ -812,23 +755,32 @@ class GasFlowCalculatorApp:
                 self.schematic_state = "error"
                 self.refresh_schematic()
 
-                self.log_message(t("log_calc_error", f"Hesaplama hatası: {data}"), level="ERROR")
+                self.log_message(t("log_calc_error").format(error=data), level="ERROR")
         except queue.Empty:
             self.root.after(100, self.check_calc_queue)
 
     def _update_warning_banner(self, result):
         self.results_panel.hide_warning()
+        warnings = []
         status = result.get("choked_status", "N/A")
-        
-        if status != "OK" and status != "N/A":
-            self.results_panel.show_warning(t("warning_choked"))
+        if status not in ("OK", "N/A"):
+            warnings.append(t("warning_choked"))
+
+        phase_info = result.get("phase_info") or {}
+        if phase_info.get("warning_level") in {"warning", "critical"}:
+            phase_msg = phase_info.get("warning_msg_tr")
+            if phase_msg:
+                warnings.append(phase_msg)
+
+        if warnings:
+            self.results_panel.show_warning(" | ".join(warnings))
 
     def populate_results_table(self, result):
         self.results_panel.clear_results_table()
         if not result:
             return
 
-        target = self.calc_target.get()
+        target = getattr(self, "_active_calc_target", self.calc_target.get())
         ui_state = self.get_ui_state()
         rows = self.controller.get_results_table_data(result, target, ui_state)
         for param, value, unit, *extra in rows:

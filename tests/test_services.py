@@ -218,6 +218,7 @@ class TestReportService:
         svc = ReportService(app)
         svc.export_profile_to_csv()
         mock_msgbox.showinfo.assert_called()
+        assert mock_msgbox.showinfo.call_args[0][1] != "no_data"
 
     def test_export_csv_no_profile(self, mock_msgbox, mock_filedialog):
         """last_result exists but has no profile_data key."""
@@ -227,6 +228,7 @@ class TestReportService:
         svc = ReportService(app)
         svc.export_profile_to_csv()
         mock_msgbox.showinfo.assert_called()
+        assert mock_msgbox.showinfo.call_args[0][1] != "no_profile"
 
     def test_export_csv_cancelled(self, mock_msgbox, mock_filedialog):
         mock_filedialog.asksaveasfilename.return_value = ""
@@ -266,6 +268,15 @@ class TestReportService:
         svc.export_profile_to_csv()  # should catch OSError, show error dialog
         mock_msgbox.showerror.assert_called()
 
+    def test_save_report_write_error_shows_error_dialog(self, mock_msgbox, mock_filedialog):
+        mock_filedialog.asksaveasfilename.return_value = "/nonexistent_dir/report.txt"
+        app = MagicMock()
+        app.results_panel.get_report.return_value = "Report content"
+        from services.report_service import ReportService
+        svc = ReportService(app)
+        svc.save_report()
+        mock_msgbox.showerror.assert_called()
+
 
 # ── UpdateService ─────────────────────────────────────────────────────────────
 
@@ -278,3 +289,82 @@ class TestUpdateService:
         svc.app = MagicMock()
         assert svc._get_filename({"name": "update.zip"}) == "update.zip"
         assert svc._get_filename({}) is None
+
+    @patch("services.update_service.prompt_for_admin_password", return_value=False)
+    def test_open_config_requires_admin_password(self, mock_admin, mock_msgbox, mock_filedialog):
+        from services.update_service import UpdateService
+        svc = UpdateService.__new__(UpdateService)
+        svc.app = MagicMock()
+        with patch.object(svc, "_open_path") as mock_open:
+            svc.open_config()
+            mock_open.assert_not_called()
+
+    @patch("services.update_service.prompt_for_admin_password", return_value=True)
+    @patch("services.update_service.get_config_path")
+    def test_open_config_cross_platform(self, mock_cfg_path, mock_admin, mock_msgbox, mock_filedialog):
+        import tempfile
+        from services.update_service import UpdateService
+        with tempfile.NamedTemporaryFile(suffix=".json") as tf:
+            mock_cfg_path.return_value = tf.name
+            svc = UpdateService.__new__(UpdateService)
+            svc.app = MagicMock()
+            with patch.object(svc, "_open_path") as mock_open:
+                svc.open_config()
+                mock_open.assert_called_once_with(tf.name)
+
+    @patch("services.update_service.prompt_for_admin_password", return_value=False)
+    def test_apply_update_from_file_requires_admin_password(self, mock_admin, mock_msgbox, mock_filedialog):
+        from services.update_service import UpdateService
+        svc = UpdateService.__new__(UpdateService)
+        svc.app = MagicMock()
+        svc.apply_update_from_file()
+        mock_filedialog.askopenfilename.assert_not_called()
+
+    def test_silent_check_skips_private_without_token_and_logs_update(self, mock_msgbox, mock_filedialog):
+        from services.update_service import UpdateService
+        svc = UpdateService.__new__(UpdateService)
+        svc.app = MagicMock()
+        svc.updater = MagicMock(private_repo=True, github_token="")
+        svc.silent_check()
+        svc.updater.check_for_update.assert_not_called()
+
+        svc.updater = MagicMock(private_repo=False, github_token="")
+        svc.updater.check_for_update.return_value = {"has_update": True, "latest_version": "9.9.9"}
+        svc.silent_check()
+        svc.app.log_message.assert_called()
+
+    def test_check_handles_up_to_date_and_available(self, mock_msgbox, mock_filedialog):
+        from services.update_service import UpdateService
+        svc = UpdateService.__new__(UpdateService)
+        svc.app = MagicMock()
+        svc.updater = MagicMock()
+
+        svc.updater.check_for_update.return_value = None
+        svc.check()
+        mock_msgbox.showinfo.assert_called_once()
+
+        mock_msgbox.reset_mock()
+        svc.updater.check_for_update.return_value = {"has_update": False}
+        svc.check()
+        mock_msgbox.showinfo.assert_called_once()
+
+        mock_msgbox.askyesno.return_value = True
+        svc.updater.check_for_update.return_value = {"has_update": True, "latest_version": "9.9.9", "body": "fix"}
+        with patch.object(svc, "download_latest") as mock_dl:
+            svc.check()
+            mock_dl.assert_called_once()
+
+    def test_download_latest_no_asset_and_cancel(self, mock_msgbox, mock_filedialog):
+        from services.update_service import UpdateService
+        svc = UpdateService.__new__(UpdateService)
+        svc.app = MagicMock()
+        svc.updater = MagicMock()
+
+        svc.updater.get_latest_asset_info.return_value = None
+        svc.download_latest()
+        mock_msgbox.showinfo.assert_called_once()
+
+        svc.updater.get_latest_asset_info.return_value = {"name": "app.zip"}
+        mock_filedialog.asksaveasfilename.return_value = ""
+        svc.download_latest()
+        svc.updater.download_latest_asset.assert_not_called()

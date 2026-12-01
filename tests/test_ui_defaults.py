@@ -146,3 +146,53 @@ class TestUIDefaults(unittest.TestCase):
         self.assertEqual(str(self.app.schedule_combo.cget("state")), "disabled")
         self.assertEqual(str(self.app.ent_diam.cget("state")), "disabled")
         self.assertEqual(str(self.app.ent_thick.cget("state")), "disabled")
+
+    def test_flow_type_combobox_preserves_visibility_binding(self):
+        self.app.calc_target.set(TARGET_MIN_DIAMETER)
+        self.app.flow_type.set(t("flow_incompressible"))
+        self.app.flow_type.event_generate("<<ComboboxSelected>>")
+        self.root.update_idletasks()
+        self.assertFalse(self.app.ent_len.grid_info())
+
+        self.app.flow_type.set(t("flow_compressible"))
+        self.app.flow_type.event_generate("<<ComboboxSelected>>")
+        self.root.update_idletasks()
+        self.assertTrue(self.app.ent_len.grid_info())
+
+    def test_warning_banner_shows_phase_info_warnings(self):
+        self.app._update_warning_banner({
+            "choked_status": "OK",
+            "phase_info": {
+                "warning_level": "warning",
+                "warning_msg_tr": "Iki fazli akis uyarisi",
+            },
+        })
+        self.root.update_idletasks()
+        self.assertIn("Iki fazli akis uyarisi", self.app.results_panel.widgets["warning_label"].cget("text"))
+
+    def test_is_calculating_synced_and_guards_double_click(self):
+        from unittest.mock import patch
+        self.app.results_panel.set_calculating(True)
+        self.assertTrue(self.app.is_calculating)
+        with patch.object(self.app, "check_gas_composition") as mock_chk:
+            self.app.start_calculation()
+            mock_chk.assert_not_called()
+
+    def test_show_graphs_handles_empty_and_themes(self):
+        from ui.graphs import show_graphs
+
+        show_graphs(self.app.charts_container, None, app=self.app)
+        show_graphs(self.app.charts_container, {"profile_data": {"distance": []}}, app=self.app)
+        self.assertEqual(self.app.charts_container.winfo_children(), [])
+
+        sample_result = {
+            "profile_data": {
+                "distance": [0.0, 50.0, 100.0],
+                "pressure": [50e5, 49e5, 48e5],
+                "velocity": [10.0, 10.2, 10.5],
+            }
+        }
+        for theme_name in ("light", "dark", "contrast"):
+            self.app.current_theme = theme_name
+            show_graphs(self.app.charts_container, sample_result, app=self.app)
+            self.assertGreater(len(self.app.charts_container.winfo_children()), 0)

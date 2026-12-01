@@ -221,3 +221,63 @@ class TestGasFlowController(unittest.TestCase):
         self.assertIn("Akiskan Fazi", param_names)
         self.assertIn("Buhar Kalitesi (Q)", param_names)
         self.assertIn("Kütlesel Debi", param_names)
+
+    def test_prepare_inputs_validates_after_unit_conversion(self):
+        # 1500 Psig (~104.4 bar), 550 K (~277 C), 600 F (~315 C) are all valid
+        for overrides in [
+            {"p_in": 1500, "p_unit": "Psig"},
+            {"t_val": 550, "t_unit": "K"},
+            {"t_val": 600, "t_unit": "°F"},
+        ]:
+            inputs, errors = self.controller.prepare_inputs(self._base_ui_state(**overrides))
+            self.assertIsNone(errors, f"Expected valid for {overrides}, got {errors}")
+            self.assertIsNotNone(inputs)
+
+        # -100 K and 15000 Psig (~1035 bar) must fail
+        for overrides in [
+            {"t_val": -100, "t_unit": "K"},
+            {"p_in": 15000, "p_unit": "Psig"},
+        ]:
+            inputs, errors = self.controller.prepare_inputs(self._base_ui_state(**overrides))
+            self.assertIsNone(inputs)
+            self.assertIsNotNone(errors)
+
+    def test_prepare_inputs_integrates_ball_valve_kv(self):
+        kv = 250.0
+        d_inner_mm = 90.0  # diam=100 - 2*5
+        state = self._base_ui_state(
+            fitting_counts={"Küresel Vana (Tam Açık)": 2},
+            ball_valve_kv=kv,
+        )
+        inputs, errors = self.controller.prepare_inputs(state)
+        self.assertIsNone(errors)
+        expected_k = 2 * 1.5989e-3 * (d_inner_mm ** 4) / (kv ** 2)
+        self.assertAlmostEqual(inputs["total_k"], expected_k, places=6)
+
+        # When kv == 0, default FITTING_K_FACTORS should be used
+        state_default = self._base_ui_state(
+            fitting_counts={"Küresel Vana (Tam Açık)": 2},
+            ball_valve_kv=0.0,
+        )
+        inputs_def, errors_def = self.controller.prepare_inputs(state_default)
+        self.assertIsNone(errors_def)
+        self.assertAlmostEqual(inputs_def["total_k"], 2 * 0.05, places=6)
+
+    def test_language_independent_mass_percent_and_velocity_status(self):
+        state = self._base_ui_state(comp_type="Mass %")
+        inputs, errors = self.controller.prepare_inputs(state)
+        self.assertIsNone(errors)
+        self.assertNotAlmostEqual(inputs["mole_fractions"]["METHANE"], 0.92, places=3)
+
+        rows = self.controller.get_results_table_data(
+            {
+                "selected_pipe": {"nominal": "4", "schedule": "40", "D_inner_mm": 102.3},
+                "velocity_out": 10.0,
+                "max_vel": 20.0,
+                "velocity_status": "Suitable",
+            },
+            TARGET_MIN_DIAMETER,
+            state,
+        )
+        status_rows = [r for r in rows if len(r) == 4 and r[1] == "Suitable"]
+        self.assertEqual(status_rows[0][3], "success")

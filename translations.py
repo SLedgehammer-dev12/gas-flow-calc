@@ -79,7 +79,6 @@ TRANSLATIONS = {
         "nps": "NPS:",
         "schedule": "Schedule:",
         "smys": "SMYS (MPa):",
-        "manual_custom": "Manuel / Custom",
         "target_outlet_pressure": "Hedef Çıkış Basıncı:",
         "max_velocity": "Maks. Hız (m/s):",
         "design_pressure": "Tasarım Basıncı:",
@@ -102,8 +101,6 @@ TRANSLATIONS = {
         
         # Buttons
         "btn_calculate": "HESAPLA",
-        "btn_show_graphs": "Grafikler",
-        "btn_save_report": "Raporu Kaydet",
         
         # Schematic Labels
         "schematic_inlet": "GİRİŞ",
@@ -112,73 +109,23 @@ TRANSLATIONS = {
         "schematic_calculating": "Hesaplanıyor...",
         "schematic_completed": "Hesaplama Tamamlandı",
         "schematic_error": "Hesaplama Hatası",
-        "schematic_results": "SON HESAPLAMA SONUÇLARI",
-        "schematic_details": "HESAPLAMA DETAYLARI",
-        "schematic_selection_details": "SEÇİM DETAYLARI",
-        
-        # Schematic Targets
-        "schematic_target_pressure": "Çıkış Basıncı Hesaplama",
-        "schematic_target_length": "Maksimum Hat Uzunluğu",
-        "schematic_target_diameter": "Minimum Boru Çapı",
-        
-        # Schematic Values
-        "schematic_p_inlet": "P_giriş",
-        "schematic_p_outlet": "P_çıkış",
-        "schematic_p_target": "P_hedef",
-        "schematic_temp": "Sıcaklık",
-        "schematic_flow": "Debi",
-        "schematic_length": "Uzunluk",
-        "schematic_diameter": "Çap",
-        "schematic_velocity": "Hız",
-        "schematic_fittings": "Fitting",
-        "schematic_unknown": "???",
-        
-        # Detail Labels
-        "detail_reynolds": "Re",
-        "detail_friction": "f",
-        "detail_laminar": "Laminer",
-        "detail_transition": "Geçiş",
-        "detail_turbulent": "Türbülanslı",
-        "detail_pipe_loss": "Boru",
-        "detail_fitting_loss": "Fitting",
-        "detail_density": "ρ",
-        "detail_min_theoretical": "Min. Teorik Çap",
-        "detail_wall_thickness": "Et Kalınlığı",
-        "detail_velocity_usage": "Hız Kullanımı",
-        "detail_alternatives": "alternatif boru mevcut",
         
         # Log Section
         "log_filter": "Filtre:",
         "log_all": "Tümü",
         "log_info": "INFO",
-        "log_warning": "WARNING",
         "log_error": "ERROR",
         "btn_clear_logs": "Temizle",
         
         # Messages
         "msg_program_started": "PROGRAM BAŞLATILDI",
         "msg_version": "Uygulama sürümü",
-        "msg_calculation_started": "Hesaplama başlatıldı...",
-        "msg_calculation_completed": "Hesaplama başarıyla tamamlandı.",
-        "msg_calculation_error": "Hesaplama hatası",
-        "msg_starting": "Başlatılıyor...",
-        "msg_calculating": "Hesaplanıyor...",
-        "msg_completed": "Tamamlandı",
         
         # Validation
-        "validation_positive_pressure": "Giriş basıncı pozitif olmalıdır.",
-        "validation_positive_temp": "Sıcaklık mutlak sıfırın üzerinde olmalıdır.",
-        "validation_positive_flow": "Akış miktarı pozitif olmalıdır.",
         "validation_add_gas": "En az bir gaz bileşeni eklemelisiniz.",
-        "validation_positive_length": "Uzunluk pozitif olmalıdır.",
-        "validation_positive_diameter": "Dış çap sıfır veya negatif olamaz.",
-        "validation_positive_thickness": "Et kalınlığı sıfır veya negatif olamaz.",
-        "validation_invalid_geometry": "Geçersiz boru çapı/kalınlığı. İç çap sıfır veya negatif olamaz.",
         
         # Gas Composition
         "gas_composition_warning": "Gaz bileşimi toplamı",
-        "gas_composition_normalize": "normalize edilsin mi?",
-        "gas_composition_normalized": "Gaz bileşimi normalize edildi",
         
         # Updates
         "update_checking": "Güncellemeler kontrol ediliyor...",
@@ -191,23 +138,17 @@ TRANSLATIONS = {
         "update_downloading": "Son sürüm indiriliyor...",
         "update_downloaded": "Dosya indirildi",
         "update_download_cancelled": "Güncelleme indirme işlemi iptal edildi.",
-        "update_save_as": "Güncelleme dosyasını kaydet",
         "update_private_repo_skip": "Otomatik güncelleme kontrolü atlandı. Private repo için GitHub token gerekli.",
-        "update_token_required": "Bu repo private durumda. Güncelleme kontrolü için GitHub token girmek ister misiniz?",
-        "update_token_prompt": "GitHub Personal Access Token değerini girin. Bu bilgi sadece yerel kullanıcı ayarlarında saklanır.",
         "update_apply_ask": "Şimdi güncellemeyi uygulamak ister misiniz?",
         "update_later": "Daha sonra 'Zip'ten Güncellemeyi Uygula...' menüsünden uygulayabilirsiniz.",
         "update_no_asset": "İndirilebilir bir varlık bulunamadı.",
         "update_exe_ready": "İndirilen dosya bir .exe güncellemesidir. Mevcut programı kapatıp indirilen dosyayı çalıştırarak kurulumu tamamlayabilirsiniz.",
         "update_open_folder_ask": "İndirilen dosyanın bulunduğu klasör açılsın mı?",
-        "update_applied": "Güncelleme başarıyla uygulandı. Uygulamayı yeniden başlatmanız önerilir.",
         
         # Dialogs
         "dialog_update": "Güncelleme",
         "dialog_info": "Bilgi",
         "dialog_error": "Hata",
-        "dialog_warning": "Uyarı",
-        "dialog_confirm": "Onay",
         
         # Tooltips
         "tooltip_factor_f": "Genellikle 0.72 (Sınıf 1 için)",
@@ -273,37 +214,6 @@ TRANSLATIONS = {
         # About Dialog
         "about_title": "Hakkında",
         "about_description": "Gaz akış, basınç kaybı ve boru mukavemet hesaplamalarını mühendislik standartlarına göre yapan hesaplama aracı.",
-        
-        # Changelog Dialog
-        "changelog_title": "Güncelleme Notları",
-        "changelog_content": """YENİ VE ÖNE ÇIKAN ÖZELLİKLER (V6.1 Güncellemeleri)
-=================================================
-
-Versiyon 6.1 Dev Güncellemesi:
-------------------------------
-1. 🎨 Tamamen Yenilenmiş Modern Arayüz (UI/UX):
-- Koyu lacivert vurgulu, "Card" tasarımlı yeni şık renk paleti.
-- Yeni "Segmentli Butonlar" ile hızlı Hesaplama Hedefi seçimi.
-- Gaz karışımı için renk geçişli % doluluk çubuğu eklendi.
-- Footer (alt çubuk) kısmına canlı durum ve hesaplama süresi göstergesi eklendi.
-
-2. 🚀 Çekirdek Performans Optimizasyonları (100x Hız Artışı):
-- Standard Density ve Thermodinamik Propertiyler için LRU-style önbellekleme (Cache) sistemi.
-- Min. Çap seçimlerinde anlamsız simülasyonları atlayan "Analitik Hız Ön-Filtresi".
-- Alternatif boru senaryoları aynı anda hesaplanarak (Threaded Parallel) bekleme süresi ortadan kaldırıldı.
-
-3. 📉 Gelişmiş Sonuç Sekmeleri ve Grafikler:
-- P-v ve T-s grafikleri artık ayrı pencerede değil, doğrudan sonuç paneline gömülü.
-- Yeni "Profil Verisi" sekmesi ile segment-segment boru içi analiz detayları tablosu.
-- Sonuçları kolayca Excel'e aktarabilmek için "CSV İndir" butonu.
-
-4. 📐 Etkileşimli 3B Sistem Şeması:
-- Şematik çizim sekmesi 3B boru efekti, renkli ΔP çubuğu ve Hız limito barları ile tamamen yeniden kodlandı.
-
-Önceki 6.1 Özellikleri (Ağırlık Optimizasyonu):
-----------------------------------------------
-- Minimum Çap hesabında "Alternatif Senaryolar" menüsü ile en düşük ağırlığı ve fiyatı olan boru önerilir.
-- "Hızlı Hesaplama" simülasyonları kısaltan bir mod eklendi.""",
         "dont_show_again": "Bir daha gösterme",
         
         # Project
@@ -470,7 +380,6 @@ REFERANSLAR:
         "label_pressure_bara": "bara",
         "label_pressure_bar": "bar",
         "label_velocity_ms": "m/s",
-        "label_mass_flow_kgs": "kg/s",
         "label_fluid_phase": "Akiskan Fazi",
         "label_vapor_quality": "Buhar Kalitesi (Q)",
         "label_formula_set": "Kullanilan Formul Seti",
@@ -506,12 +415,52 @@ REFERANSLAR:
         "unit_kj_kgk": "kJ/kg.K",
         "unit_mm": "mm",
         "unit_m": "m",
-        "alt_thicker": "Daha Kalin Etli (Ayni Cap)",
-        "alt_thinner": "Bir Alt Cap (Hiz Limiti Asildi)",
-        "alt_lowest_weight": "En Dusuk Agirlikli Boru",
         "alt_unit_weight": "Birim Agirlik",
         "alt_outlet_velocity": "Cikis Hizi",
         "alt_outlet_pressure": "Cikis Basinci",
+        "label_temperature": "Sicaklik",
+        "no_data": "Henuz hesaplama yapilmadi.",
+        "no_profile": "Bu hesaplama modu icin profil verisi bulunmuyor.",
+        "status_error": "Hata",
+        "dialog_gas_error_title": "Gaz Bilesimi Hatasi",
+        "dialog_input_error_title": "Girdi Hatasi",
+        "dialog_input_prepare_error": "Girdi verileri hazirlanamadi.",
+        "dialog_calc_error_title": "Hesaplama Hatasi",
+        "gas_composition_check_title": "Gaz Bilesimi Kontrolu",
+        "gas_composition_warning_body": (
+            "\u26a0\ufe0f GAZ BILESIMI UYARISI\n\n"
+            "Girilen gaz bilesimi toplami: {total:.2f}%\n"
+            "Fark: {sign}{diff:.2f}%\n\n"
+            "Hesaplamaya devam etmek ister misiniz?\n\n"
+            "'Evet' secerseniz:\n"
+            "  \u2022 Bilesenler agirlikli ortalamalarina gore\n"
+            "    %100'e normalize edilecek.\n"
+            "  \u2022 Orijinal oranlar korunacak.\n\n"
+            "'Hayir' secerseniz:\n"
+            "  \u2022 Hesaplama iptal edilecek.\n"
+            "  \u2022 Degerleri manuel duzeltebilirsiniz."
+        ),
+        "calc_cancelled_by_user": "Hesaplama kullanici tarafindan iptal edildi.",
+        "normalization_message": "Gaz bileşimi %{total:.2f} idi, %100'e normalize edildi.",
+        "log_normalization": "Gaz bileşimi normalize edildi: %{total:.2f} → %100",
+        "log_calc_complete": "Hesaplama başarıyla tamamlandı.",
+        "log_calc_error": "Hesaplama hatası: {error}",
+        "val_mole_total_positive": "Gaz oranları toplamı pozitif olmalıdır.",
+        "val_pressure_positive": "Giriş basıncı pozitif olmalıdır.",
+        "val_pressure_max": "Giriş basıncı 1000 bar'dan büyük olamaz.",
+        "val_temp_abs_zero": "Sıcaklık mutlak sıfırdan büyük olmalıdır.",
+        "val_temp_max": "Sıcaklık 500°C'den büyük olamaz.",
+        "val_flow_positive": "Akış debisi pozitif olmalıdır.",
+        "val_flow_too_high": "Akış debisi çok yüksek. Lütfen değeri kontrol edin.",
+        "val_length_positive": "Boru uzunluğu pozitif olmalıdır.",
+        "val_diameter_positive": "Boru çapı pozitif olmalıdır.",
+        "val_thickness_range": "Et kalınlığı yarıçaptan küçük olmalıdır.",
+        "val_target_pressure_positive": "Hedef çıkış basıncı pozitif olmalıdır.",
+        "val_max_velocity_positive": "Maksimum hız limiti pozitif olmalıdır.",
+        "val_design_pressure_positive": "Tasarım basıncı pozitif olmalıdır.",
+        "val_length_required_compressible": "Sıkıştırılabilir akış çap hesabı için boru uzunluğu gereklidir.",
+        "val_invalid_diameter": "Geçersiz boru çapı/kalınlığı. İç çap negatif veya sıfır olamaz.",
+        "val_smys_positive": "Minimum çap hesabı için SMYS (akma dayanımı) pozitif olmalıdır.",
     },
     
     "en": {
@@ -588,7 +537,6 @@ REFERANSLAR:
         "nps": "NPS:",
         "schedule": "Schedule:",
         "smys": "SMYS (MPa):",
-        "manual_custom": "Manuel / Custom",
         "target_outlet_pressure": "Target Outlet Pressure:",
         "max_velocity": "Max. Velocity (m/s):",
         "design_pressure": "Design Pressure:",
@@ -611,11 +559,6 @@ REFERANSLAR:
         
         # Buttons
         "btn_calculate": "CALCULATE",
-        "tooltip_factor_f": "Usually 0.72 (Class 1)",
-        "tooltip_factor_e": "Usually 1.0 (Seamless or ERW)",
-        "tooltip_factor_t": "Temp. Derating Factor (T)\n1.00 (<= 121°C)\n0.967 (135°C)\n0.933 (149°C)",
-        "btn_show_graphs": "Graphs",
-        "btn_save_report": "Save Report",
         
         # Schematic Labels
         "schematic_inlet": "INLET",
@@ -624,73 +567,23 @@ REFERANSLAR:
         "schematic_calculating": "Calculating...",
         "schematic_completed": "Calculation Completed",
         "schematic_error": "Calculation Error",
-        "schematic_results": "LAST CALCULATION RESULTS",
-        "schematic_details": "CALCULATION DETAILS",
-        "schematic_selection_details": "SELECTION DETAILS",
-        
-        # Schematic Targets
-        "schematic_target_pressure": "Outlet Pressure Calculation",
-        "schematic_target_length": "Maximum Line Length",
-        "schematic_target_diameter": "Minimum Pipe Diameter",
-        
-        # Schematic Values
-        "schematic_p_inlet": "P_inlet",
-        "schematic_p_outlet": "P_outlet",
-        "schematic_p_target": "P_target",
-        "schematic_temp": "Temperature",
-        "schematic_flow": "Flow Rate",
-        "schematic_length": "Length",
-        "schematic_diameter": "Diameter",
-        "schematic_velocity": "Velocity",
-        "schematic_fittings": "Fittings",
-        "schematic_unknown": "???",
-        
-        # Detail Labels
-        "detail_reynolds": "Re",
-        "detail_friction": "f",
-        "detail_laminar": "Laminar",
-        "detail_transition": "Transition",
-        "detail_turbulent": "Turbulent",
-        "detail_pipe_loss": "Pipe",
-        "detail_fitting_loss": "Fittings",
-        "detail_density": "ρ",
-        "detail_min_theoretical": "Min. Theoretical Diameter",
-        "detail_wall_thickness": "Wall Thickness",
-        "detail_velocity_usage": "Velocity Usage",
-        "detail_alternatives": "alternative pipes available",
         
         # Log Section
         "log_filter": "Filter:",
         "log_all": "All",
         "log_info": "INFO",
-        "log_warning": "WARNING",
         "log_error": "ERROR",
         "btn_clear_logs": "Clear",
         
         # Messages
         "msg_program_started": "PROGRAM STARTED",
         "msg_version": "Application version",
-        "msg_calculation_started": "Calculation started...",
-        "msg_calculation_completed": "Calculation completed successfully.",
-        "msg_calculation_error": "Calculation error",
-        "msg_starting": "Starting...",
-        "msg_calculating": "Calculating...",
-        "msg_completed": "Completed",
         
         # Validation
-        "validation_positive_pressure": "Inlet pressure must be positive.",
-        "validation_positive_temp": "Temperature must be above absolute zero.",
-        "validation_positive_flow": "Flow rate must be positive.",
         "validation_add_gas": "You must add at least one gas component.",
-        "validation_positive_length": "Length must be positive.",
-        "validation_positive_diameter": "Outer diameter cannot be zero or negative.",
-        "validation_positive_thickness": "Wall thickness cannot be zero or negative.",
-        "validation_invalid_geometry": "Invalid pipe geometry. Inner diameter cannot be zero or negative.",
         
         # Gas Composition
         "gas_composition_warning": "Gas composition total is",
-        "gas_composition_normalize": "Normalize to 100%?",
-        "gas_composition_normalized": "Gas composition normalized",
         
         # Updates
         "update_checking": "Checking for updates...",
@@ -703,23 +596,17 @@ REFERANSLAR:
         "update_downloading": "Downloading latest version...",
         "update_downloaded": "File downloaded",
         "update_download_cancelled": "Update download was cancelled.",
-        "update_save_as": "Save update file",
         "update_private_repo_skip": "Automatic update check was skipped. A GitHub token is required for the private repository.",
-        "update_token_required": "This repository is private. Do you want to enter a GitHub token to check for updates?",
-        "update_token_prompt": "Enter your GitHub Personal Access Token. This value is stored only in local user settings.",
         "update_apply_ask": "Do you want to apply the update now?",
         "update_later": "You can apply it later from 'Apply Update from Zip...' menu.",
         "update_no_asset": "No downloadable asset found.",
         "update_exe_ready": "The downloaded file is a .exe update package. Close the current program and run the downloaded file to complete the update.",
         "update_open_folder_ask": "Open the folder that contains the downloaded file?",
-        "update_applied": "Update applied successfully. Please restart the application.",
         
         # Dialogs
         "dialog_update": "Update",
         "dialog_info": "Info",
         "dialog_error": "Error",
-        "dialog_warning": "Warning",
-        "dialog_confirm": "Confirm",
         
         # Tooltips
         "tooltip_factor_f": "Design Factor (F)\nPer ASME B31.8:\n0.72 (Class 1)\n0.60 (Class 2)\n0.50 (Class 3)\n0.40 (Class 4)",
@@ -785,17 +672,6 @@ REFERANSLAR:
         # About Dialog
         "about_title": "About",
         "about_description": "A calculation tool for gas flow, pressure drop and pipe strength analysis according to engineering standards.",
-
-        # Changelog Dialog
-        "changelog_title": "Update Notes",
-        "changelog_content": """Version 5.0 Core Features:
---------------------------
-1. New Thermodynamic Models: Peng-Robinson, SRK and Kay's Rule.
-2. Full support for NCM, SCM, and ACM volumetric flow rates.
-3. English and Turkish multi-language support.
-4. Canvas-based Schematic Viewer and P-v / T-s diagrams.
-- Minimum Diameter calculation now suggests the lowest weight (cheapest) pipe under "Alternative Scenarios".
-- "Fast Calculation" mode added to drastically shorten full simulation loops.""",
         "dont_show_again": "Do not show again",
         
         # User Guide
@@ -961,7 +837,6 @@ REFERENCES:
         "label_pressure_bara": "bara",
         "label_pressure_bar": "bar",
         "label_velocity_ms": "m/s",
-        "label_mass_flow_kgs": "kg/s",
         "label_fluid_phase": "Fluid Phase",
         "label_vapor_quality": "Vapor Quality (Q)",
         "label_formula_set": "Formula Set Used",
@@ -997,12 +872,52 @@ REFERENCES:
         "unit_kj_kgk": "kJ/kg\u00b7K",
         "unit_mm": "mm",
         "unit_m": "m",
-        "alt_thicker": "Thicker Wall (Same NPS)",
-        "alt_thinner": "One Size Smaller (Velocity Exceeded)",
-        "alt_lowest_weight": "Lowest Weight Pipe",
         "alt_unit_weight": "Unit Weight",
         "alt_outlet_velocity": "Outlet Velocity",
         "alt_outlet_pressure": "Outlet Pressure",
+        "label_temperature": "Temperature",
+        "no_data": "No calculation has been run yet.",
+        "no_profile": "No profile data is available for this calculation mode.",
+        "status_error": "Error",
+        "dialog_gas_error_title": "Gas Composition Error",
+        "dialog_input_error_title": "Input Error",
+        "dialog_input_prepare_error": "Could not prepare input parameters.",
+        "dialog_calc_error_title": "Calculation Error",
+        "gas_composition_check_title": "Gas Composition Check",
+        "gas_composition_warning_body": (
+            "\u26a0\ufe0f GAS COMPOSITION WARNING\n\n"
+            "Entered gas composition total: {total:.2f}%\n"
+            "Difference: {sign}{diff:.2f}%\n\n"
+            "Do you want to continue with the calculation?\n\n"
+            "If you select 'Yes':\n"
+            "  \u2022 Components will be normalized to 100%\n"
+            "    proportionally.\n"
+            "  \u2022 Original ratios will be preserved.\n\n"
+            "If you select 'No':\n"
+            "  \u2022 Calculation will be cancelled.\n"
+            "  \u2022 You can edit the values manually."
+        ),
+        "calc_cancelled_by_user": "Calculation cancelled by user.",
+        "normalization_message": "Gas composition was {total:.2f}%, normalized to 100%.",
+        "log_normalization": "Gas composition normalized: {total:.2f}% -> 100%",
+        "log_calc_complete": "Calculation completed successfully.",
+        "log_calc_error": "Calculation error: {error}",
+        "val_mole_total_positive": "Gas composition total must be positive.",
+        "val_pressure_positive": "Inlet pressure must be positive.",
+        "val_pressure_max": "Inlet pressure cannot exceed 1000 bar.",
+        "val_temp_abs_zero": "Temperature must be above absolute zero.",
+        "val_temp_max": "Temperature cannot exceed 500\u00b0C.",
+        "val_flow_positive": "Flow rate must be positive.",
+        "val_flow_too_high": "Flow rate is too high. Please check the value.",
+        "val_length_positive": "Pipe length must be positive.",
+        "val_diameter_positive": "Pipe diameter must be positive.",
+        "val_thickness_range": "Wall thickness must be less than pipe radius.",
+        "val_target_pressure_positive": "Target outlet pressure must be positive.",
+        "val_max_velocity_positive": "Maximum velocity limit must be positive.",
+        "val_design_pressure_positive": "Design pressure must be positive.",
+        "val_length_required_compressible": "Pipe length is required for compressible diameter sizing.",
+        "val_invalid_diameter": "Invalid pipe diameter/thickness. Inner diameter must be positive.",
+        "val_smys_positive": "SMYS (yield strength) must be positive for minimum diameter sizing.",
     }
 }
 

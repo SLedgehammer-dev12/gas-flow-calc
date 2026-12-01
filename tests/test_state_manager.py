@@ -149,7 +149,21 @@ class TestStateManager(unittest.TestCase):
             "fitting_counts": {},
             "ball_valve_kv": 0.0,
         }
+        # Capture label texts created on gas_list_inner
+        from tkinter import Frame
+        real_inner = Frame(self.app.root)
+        self.app.gas_list_inner = real_inner
         self.sm.set_ui_state(data)
+        labels = [
+            child.cget("text")
+            for row in real_inner.winfo_children()
+            for child in row.winfo_children()
+            if child.winfo_class() == "TLabel"
+        ]
+        self.assertTrue(labels)
+        self.assertFalse(any(lbl.startswith("{") for lbl in labels), f"Raw dict rendered in label: {labels}")
+        self.assertEqual(self.app.opt_weight_var.get(), False)
+        self.assertEqual(self.app.fast_calc_var.get(), True)
         self.assertEqual(self.app.p_in_var.get(), 30.0)
         self.assertEqual(self.app.t_var.get(), 50.0)
         self.assertEqual(self.app.flow_var.get(), 8000)
@@ -176,18 +190,23 @@ class TestStateManager(unittest.TestCase):
 
     def test_session_save_restore_round_trip(self):
         self.app.p_in_var.set(60.0)
+        self.app.opt_weight_var.set(True)
+        self.app.fast_calc_var.set(False)
         session_dir = tempfile.mkdtemp()
         try:
-            from app_paths import get_session_file_path
-            original_get_path = get_session_file_path
-            with unittest.mock.patch("app_paths.get_session_file_path") as mock_path:
-                session_file = os.path.join(session_dir, "session.json")
-                mock_path.return_value = session_file
+            import state_manager
+            session_file = os.path.join(session_dir, "session.json")
+            with unittest.mock.patch.object(state_manager, "get_session_file_path", return_value=session_file):
                 self.sm._save_session_for_lang_change()
-                self.assertTrue(os.path.exists(session_file))
-                with open(session_file, "r") as f:
-                    data = json.load(f)
-                self.assertEqual(data["p_in"], 60.0)
+                self.assertTrue(os.path.exists(session_file), f"Session file not created at {session_file}")
+                self.app.p_in_var.set(10.0)
+                self.app.opt_weight_var.set(False)
+                self.app.fast_calc_var.set(True)
+                self.sm._restore_session_after_lang_change()
+                self.assertEqual(self.app.p_in_var.get(), 60.0)
+                self.assertEqual(self.app.opt_weight_var.get(), True)
+                self.assertEqual(self.app.fast_calc_var.get(), False)
+                self.assertFalse(os.path.exists(session_file))
         finally:
             import shutil
             shutil.rmtree(session_dir, ignore_errors=True)
@@ -208,20 +227,3 @@ class TestStateManager(unittest.TestCase):
 
         self.sm.setup_default_state()
         self.assertGreater(len(self.app.gas_components), 0)
-
-    def test_session_save_restore_round_trip(self):
-        self.app.p_in_var.set(60.0)
-        import tempfile
-        session_dir = tempfile.mkdtemp()
-        try:
-            import state_manager
-            session_file = os.path.join(session_dir, "session.json")
-            with unittest.mock.patch.object(state_manager, "get_session_file_path", return_value=session_file):
-                self.sm._save_session_for_lang_change()
-                self.assertTrue(os.path.exists(session_file), f"Session file not created at {session_file}")
-                with open(session_file, "r") as f:
-                    data = json.load(f)
-                self.assertEqual(data["p_in"], 60.0)
-        finally:
-            import shutil
-            shutil.rmtree(session_dir, ignore_errors=True)

@@ -11,8 +11,8 @@ from target_utils import (
 )
 
 class GasFlowController:
-    def __init__(self):
-        self.calculator = GasFlowCalculator()
+    def __init__(self, calculator=None):
+        self.calculator = calculator or GasFlowCalculator()
         
     def _parse_float(self, val, default=0.0):
         try:
@@ -45,17 +45,25 @@ class GasFlowController:
                 else:
                     mole_fractions = {k: self._parse_float(v)/total_mole for k, v in gas_components.items() if self._parse_float(v) > 0}
                     
-        if ui_state.get("comp_type") == t("mass_percent", "Kütle %") and mole_fractions:
+        comp_type_str = str(ui_state.get("comp_type", "")).strip().casefold()
+        mass_labels = {"kütle %", "kutle %", "mass %", t("mass_percent", "Kütle %").strip().casefold()}
+        if comp_type_str in mass_labels and mole_fractions:
             mole_fractions = self.calculator.mass_to_mole_fraction(mole_fractions)
             
-        # 2. Basic Params Validation
+        # 2. Basic Params Validation (convert pressure & temperature to SI first)
         p_in_val = self._parse_float(ui_state.get("p_in", 0))
-        if p_in_val <= 0: errors.append(t("val_pressure_positive", "Giriş basıncı pozitif olmalıdır."))
-        if p_in_val > 1000: errors.append(t("val_pressure_max", "Giriş basıncı 1000 bar'dan büyük olamaz."))
+        P_in = convert_pressure_to_pa(p_in_val, ui_state.get("p_unit"))
+        if p_in_val <= 0 or P_in <= 0:
+            errors.append(t("val_pressure_positive", "Giriş basıncı pozitif olmalıdır."))
+        if P_in > 1001.5e5:
+            errors.append(t("val_pressure_max", "Giriş basıncı 1000 bar'dan büyük olamaz."))
 
         t_val = self._parse_float(ui_state.get("t_val", 25))
-        if t_val <= -273.15: errors.append(t("val_temp_abs_zero", "Sıcaklık mutlak sıfırdan büyük olmalıdır."))
-        if t_val > 500: errors.append(t("val_temp_max", "Sıcaklık 500°C'den büyük olamaz."))
+        T = convert_temperature_to_k(t_val, ui_state.get("t_unit", "°C"))
+        if T <= 0:
+            errors.append(t("val_temp_abs_zero", "Sıcaklık mutlak sıfırdan büyük olmalıdır."))
+        if T > 773.15:
+            errors.append(t("val_temp_max", "Sıcaklık 500°C'den büyük olamaz."))
 
         flow_val = self._parse_float(ui_state.get("flow_val", 0))
         if flow_val <= 0: errors.append(t("val_flow_positive", "Akış debisi pozitif olmalıdır."))
@@ -97,10 +105,6 @@ class GasFlowController:
         if errors:
             return None, errors
             
-        # Conversions
-        P_in = convert_pressure_to_pa(p_in_val, ui_state.get("p_unit"))        
-        T = convert_temperature_to_k(t_val, ui_state.get("t_unit", "°C"))
-        
         # Target pressure conversion
         target_p_unit = ui_state.get("target_p_unit", "Barg")
         abs_pa_target = convert_pressure_to_pa(target_p_val, target_p_unit)
@@ -110,13 +114,18 @@ class GasFlowController:
         abs_pa_design = convert_pressure_to_pa(p_design_val, p_design_unit)
         P_design_gauge = max(0, abs_pa_design - 101325)
         
-        # Fittings K
-        total_k = 0
+        # Fittings K (including ball_valve_kv when provided)
+        total_k = 0.0
+        ball_valve_kv = self._parse_float(ui_state.get("ball_valve_kv", 0))
         fitting_counts = ui_state.get("fitting_counts", {})
         for name, count_val in fitting_counts.items():
             count = self._parse_int(count_val)
             if count > 0 and name in FITTING_K_FACTORS:
-                total_k += FITTING_K_FACTORS[name] * count
+                if name == "Küresel Vana (Tam Açık)" and ball_valve_kv > 0 and D_inner > 0:
+                    k_factor = 1.5989e-3 * (D_inner ** 4) / (ball_valve_kv ** 2)
+                else:
+                    k_factor = FITTING_K_FACTORS[name]
+                total_k += k_factor * count
                 
         material = ui_state.get("material", "API 5L Grade B")
 
@@ -179,7 +188,8 @@ class GasFlowController:
                 rows.append((t("label_outlet_velocity", "Çıkış Hızı"), safe_format(result['velocity_out'], ".2f"), "m/s"))
                 rows.append((t("label_limit_velocity", "Limit Hız"), safe_format(result['max_vel'], ".2f"), "m/s"))
 
-                status_tag = "success" if "Uygun" in result['velocity_status'] else "warning"
+                vel_status_lower = str(result.get('velocity_status', '')).casefold()
+                status_tag = "success" if any(ok in vel_status_lower for ok in ("uygun", "suitable", "ok")) else "warning"
                 rows.append((t("label_status", "Durum"), result['velocity_status'], "", status_tag))
 
                 if 'alternatives' in result and result['alternatives']:
