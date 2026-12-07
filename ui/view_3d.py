@@ -43,6 +43,7 @@ def _extract_pipe_od_mm(result, app=None):
 
 def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None, elev=24, azim=-58):
     """Build and return (fig, ax) for the 3D cylindrical pipeline profile."""
+    import matplotlib
     import numpy as np
     from matplotlib import cm
     from matplotlib.colors import Normalize
@@ -88,7 +89,8 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
         vmin -= 0.5
         vmax += 0.5
 
-    cmap = cm.get_cmap("coolwarm_r" if metric == "pressure" else "plasma")
+    cmap_name = "coolwarm_r" if metric == "pressure" else "plasma"
+    cmap = matplotlib.colormaps[cmap_name] if hasattr(matplotlib, "colormaps") else cm.get_cmap(cmap_name)
     norm = Normalize(vmin=vmin, vmax=vmax)
     facecolors = cmap(norm(val_grid))
 
