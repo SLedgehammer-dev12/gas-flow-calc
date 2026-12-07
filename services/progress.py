@@ -1,4 +1,3 @@
-import threading
 import time
 from translations import t
 
@@ -18,8 +17,10 @@ class ProgressService:
     def draw_progress_button(self, text, progress, idle=False):
         canvas = self.app.progress_canvas
         canvas.delete("all")
-        width = canvas.winfo_width() or 400
-        height = canvas.winfo_height() or 50
+        raw_w = canvas.winfo_width()
+        raw_h = canvas.winfo_height()
+        width = raw_w if isinstance(raw_w, (int, float)) and raw_w > 0 else 400
+        height = raw_h if isinstance(raw_h, (int, float)) and raw_h > 0 else 50
 
         if idle:
             canvas.create_rectangle(0, 0, width, height, fill="#28a745", outline="")
@@ -45,6 +46,9 @@ class ProgressService:
     def on_progress_resize(self, event):
         if not self.is_calculating:
             self.draw_progress_button(t("btn_calculate"), 0, idle=True)
+        else:
+            text = f"{t('calculating_progress')}{int(self.progress_value)}"
+            self.draw_progress_button(text, self.progress_value, idle=False)
 
     def _hover_draw(self):
         canvas = self.app.progress_canvas
@@ -82,4 +86,6 @@ class ProgressService:
         self._calc_start_time = time.time()
 
     def get_elapsed_ms(self):
+        if not self._calc_start_time:
+            return 0
         return int((time.time() - self._calc_start_time) * 1000)

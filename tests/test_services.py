@@ -233,7 +233,7 @@ class TestReportService:
     def test_export_csv_cancelled(self, mock_msgbox, mock_filedialog):
         mock_filedialog.asksaveasfilename.return_value = ""
         app = MagicMock()
-        app.last_result = {"profile_data": {"distance": [], "pressure": [], "velocity": []}}
+        app.last_result = {"profile_data": {"distance": [0.0], "pressure": [50e5], "velocity": [10.0]}}
         from services.report_service import ReportService
         svc = ReportService(app)
         svc.export_profile_to_csv()
@@ -262,7 +262,7 @@ class TestReportService:
         import tempfile
         mock_filedialog.asksaveasfilename.return_value = "/nonexistent_dir/test.csv"
         app = MagicMock()
-        app.last_result = {"profile_data": {"distance": [], "pressure": [], "velocity": []}}
+        app.last_result = {"profile_data": {"distance": [0.0], "pressure": [50e5], "velocity": [10.0]}}
         from services.report_service import ReportService
         svc = ReportService(app)
         svc.export_profile_to_csv()  # should catch OSError, show error dialog

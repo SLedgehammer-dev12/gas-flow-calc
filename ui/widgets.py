@@ -32,8 +32,11 @@ class ToolTip(object):
             self.widget.after_cancel(id)
 
     def showtip(self, event=None):
-        x = y = 0
-        x, y, cx, cy = self.widget.bbox("insert")
+        try:
+            bbox = self.widget.bbox("insert")
+            x, y, cx, cy = bbox if bbox else (0, 0, 0, 0)
+        except Exception:
+            x, y = 0, 0
         x += self.widget.winfo_rootx() + 25
         y += self.widget.winfo_rooty() + 20
         # creates a toplevel window
@@ -41,8 +44,9 @@ class ToolTip(object):
         self.tw.wm_overrideredirect(True)
         self.tw.wm_geometry("+%d+%d" % (x, y))
         label = tk.Label(self.tw, text=self.text, justify='left',
-                       background="#ffffe0", relief='solid', borderwidth=1,
-                       wraplength = self.wrap_length)
+                       background="#ffffe0", foreground="#000000",
+                       relief='solid', borderwidth=1,
+                       wraplength=self.wrap_length)
         label.pack(ipadx=1)
 
     def hidetip(self):
@@ -147,10 +151,7 @@ class ValidatedEntry(ttk.Entry):
         self.error_message = ""
         self.is_valid = True
         self._debounce_id = None
-        
-        # Orijinal arka plan rengini sakla
-        self._original_bg = self.cget('background') if self.cget('background') else 'white'
-        
+
         # Event bağlamaları
         self.bind('<KeyRelease>', self._on_key_release)
         self.bind('<FocusOut>', self._on_focus_out)
@@ -284,13 +285,27 @@ class ValidatedEntry(ttk.Entry):
     
     def _set_error_style(self):
         normal_bg, normal_fg, err_bg, err_fg = self._resolve_theme_colors()
-        self.config(background=err_bg, foreground=err_fg)
+        try:
+            self.configure(style="Error.TEntry")
+        except tk.TclError:
+            pass
+        try:
+            self.config(background=err_bg, foreground=err_fg)
+        except tk.TclError:
+            pass
         if self.error_callback:
             self.error_callback(self, self.error_message)
     
     def _set_normal_style(self):
         normal_bg, normal_fg, err_bg, err_fg = self._resolve_theme_colors()
-        self.config(background=normal_bg, foreground=normal_fg)
+        try:
+            self.configure(style="TEntry")
+        except tk.TclError:
+            pass
+        try:
+            self.config(background=normal_bg, foreground=normal_fg)
+        except tk.TclError:
+            pass
         self._hide_error_tooltip()
         if self.error_callback:
             self.error_callback(self, None)

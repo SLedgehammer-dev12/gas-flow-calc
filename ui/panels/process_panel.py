@@ -33,15 +33,16 @@ class ProcessPanel(ttk.LabelFrame):
         # Row 0: Pressure + Temperature
         ttk.Label(grid, text=t("inlet_pressure")).grid(row=0, column=0, sticky="w", pady=6)
         self.widgets['p_in_var'] = tk.DoubleVar(value=50.0)
-        ValidatedEntry(
+        self.widgets['ent_p_in'] = ValidatedEntry(
             grid,
             textvariable=self.widgets['p_in_var'],
             width=10,
             validation_type="float",
-            min_value=0.0001,
-            allow_zero=False,
-            allow_negative=False
-        ).grid(row=0, column=1, padx=(4, 4), sticky="w")
+            min_value=-1.0,
+            allow_zero=True,
+            allow_negative=True
+        )
+        self.widgets['ent_p_in'].grid(row=0, column=1, padx=(4, 4), sticky="w")
 
         self.widgets['p_unit'] = ttk.Combobox(
             grid, values=["Barg", "Bara", "Psig", "Psia"], width=7, state="readonly"
@@ -51,7 +52,7 @@ class ProcessPanel(ttk.LabelFrame):
 
         ttk.Label(grid, text=t("temperature")).grid(row=0, column=3, sticky="w", padx=(4, 4))
         self.widgets['t_var'] = tk.DoubleVar(value=20.0)
-        ValidatedEntry(
+        self.widgets['ent_temp'] = ValidatedEntry(
             grid,
             textvariable=self.widgets['t_var'],
             width=10,
@@ -59,13 +60,15 @@ class ProcessPanel(ttk.LabelFrame):
             min_value=-273.15,
             allow_zero=True,
             allow_negative=True
-        ).grid(row=0, column=4, padx=(4, 4), sticky="w")
+        )
+        self.widgets['ent_temp'].grid(row=0, column=4, padx=(4, 4), sticky="w")
 
         self.widgets['t_unit'] = ttk.Combobox(
             grid, values=["°C", "°F", "K"], width=7, state="readonly"
         )
         self.widgets['t_unit'].set("°C")
         self.widgets['t_unit'].grid(row=0, column=5, sticky="w")
+        self.widgets['t_unit'].bind("<<ComboboxSelected>>", self._on_temp_unit_changed)
 
         # Row 1: Flow + Flow Type
         ttk.Label(grid, text=t("flow_rate")).grid(row=1, column=0, sticky="w", pady=6)
@@ -144,7 +147,15 @@ class ProcessPanel(ttk.LabelFrame):
             btn.pack(side="left", padx=(0, 4), pady=2)
             self.widgets['_seg_buttons'][val] = btn
 
+    def _on_temp_unit_changed(self, event=None):
+        unit = self.widgets['t_unit'].get()
+        min_map = {"°C": -273.15, "°F": -459.67, "K": 0.0}
+        self.widgets['ent_temp'].min_value = min_map.get(unit, -273.15)
+        self.widgets['ent_temp'].validate_now()
+
     def _on_seg_click(self, val):
+        if getattr(self.app, "is_calculating", False):
+            return
         self.widgets['calc_target'].set(val)
 
     def get(self):

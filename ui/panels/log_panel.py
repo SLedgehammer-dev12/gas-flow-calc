@@ -1,7 +1,8 @@
+from collections import deque
 import tkinter as tk
 from tkinter import ttk
-import time
 from translations import t
+from theme_colors import get_theme_colors
 
 class LogPanel(ttk.Frame):
     def __init__(self, parent, app_context, **kwargs):
@@ -39,9 +40,10 @@ class LogPanel(ttk.Frame):
         self.widgets['log_tree'].column("message", width=600, anchor="w")
 
         # Renkler (Tags)
-        self.widgets['log_tree'].tag_configure("INFO", foreground="black")
-        self.widgets['log_tree'].tag_configure("WARNING", foreground="#f57c00")
-        self.widgets['log_tree'].tag_configure("ERROR", foreground="red")
+        palette = get_theme_colors(getattr(self.app, "current_theme", "light"))
+        self.widgets['log_tree'].tag_configure("INFO", foreground=palette.get("txt_dark", "black"))
+        self.widgets['log_tree'].tag_configure("WARNING", foreground=palette.get("warn", "#f57c00"))
+        self.widgets['log_tree'].tag_configure("ERROR", foreground=palette.get("err", "red"))
 
         # Scrollbar
         scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.widgets['log_tree'].yview)
@@ -50,7 +52,7 @@ class LogPanel(ttk.Frame):
         self.widgets['log_tree'].pack(side="left", fill="both", expand=True, padx=(5,0), pady=5)
         scrollbar.pack(side="right", fill="y", padx=5, pady=5)
 
-        self.widgets['all_logs'] = []
+        self.widgets['all_logs'] = deque(maxlen=2000)
 
     # ── Log Panel Methods ──
 

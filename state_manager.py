@@ -7,7 +7,49 @@ from app_paths import get_session_file_path
 from data import COOLPROP_GASES
 from translations import t
 from target_utils import TARGET_PRESSURE_DROP, TARGET_MIN_DIAMETER
-from flow_utils import FLOW_MODE_INCOMPRESSIBLE
+from flow_utils import (
+    FLOW_MODE_COMPRESSIBLE,
+    FLOW_MODE_INCOMPRESSIBLE,
+    normalize_flow_mode,
+    get_flow_mode_label,
+)
+from ui.widgets import ValidationHelper
+
+
+def _safe_num_var(var, default=0.0):
+    """Safely read a Tk DoubleVar/IntVar even when the user typed a Turkish comma decimal or cleared the field."""
+    try:
+        return var.get()
+    except tk.TclError:
+        try:
+            raw = var._tk.globalgetvar(var._name)
+            parsed = ValidationHelper.parse_float(raw, default)
+            return default if parsed is None else parsed
+        except Exception:
+            return default
+
+
+def _safe_int_var(var, default=0):
+    try:
+        return var.get()
+    except tk.TclError:
+        try:
+            raw = var._tk.globalgetvar(var._name)
+            parsed = ValidationHelper.parse_int(raw, default)
+            return default if parsed is None else parsed
+        except Exception:
+            return default
+
+
+def _canonical_comp_type(value):
+    s = str(value or "").strip().casefold()
+    if s in ("mass", "mass %", "kütle %", "kutle %", t("mass_percent", "Kütle %").strip().casefold()):
+        return "mass"
+    return "mol"
+
+
+def _localized_comp_type(value):
+    return t("mass_percent") if _canonical_comp_type(value) == "mass" else t("mol_percent")
 
 
 class StateManager:
@@ -60,32 +102,34 @@ class StateManager:
 
     def get_ui_state(self):
         gas_data = {gas_id: var.get() for gas_id, var in self.app.gas_components.items()}
-        fitting_data = {name: var.get() for name, var in self.app.fitting_counts.items()}
+        fitting_data = {name: _safe_int_var(var, 0) for name, var in self.app.fitting_counts.items()}
 
         return {
             "gas_components": gas_data,
-            "comp_type": self.app.comp_type.get(),
-            "p_in": self.app.p_in_var.get(), "p_unit": self.app.p_unit.get(),
-            "t_val": self.app.t_var.get(), "t_unit": self.app.t_unit.get(),
-            "flow_val": self.app.flow_var.get(), "flow_unit": self.app.flow_unit.get(),
+            "comp_type": _canonical_comp_type(self.app.comp_type.get()),
+            "p_in": _safe_num_var(self.app.p_in_var, 0.0), "p_unit": self.app.p_unit.get(),
+            "t_val": _safe_num_var(self.app.t_var, 20.0), "t_unit": self.app.t_unit.get(),
+            "flow_val": _safe_num_var(self.app.flow_var, 0.0), "flow_unit": self.app.flow_unit.get(),
             "calc_target": self.app.calc_target.get(),
             "thermo_model": self.app.thermo_model.get(),
-            "flow_type": self.app.flow_type.get(),
+            "flow_type": normalize_flow_mode(self.app.flow_type.get()),
             "material": self.app.material_combo.get(),
             "opt_weight": self.app.opt_weight_var.get(),
             "fast_calc": self.app.fast_calc_var.get(),
-            "len_val": self.app.len_var.get(),
-            "diam_val": self.app.diam_var.get(),
-            "thick_val": self.app.thick_var.get(),
+            "len_val": _safe_num_var(self.app.len_var, 100.0),
+            "diam_val": _safe_num_var(self.app.diam_var, 0.0),
+            "thick_val": _safe_num_var(self.app.thick_var, 0.0),
             "nps_val": self.app.nps_combo.get(),
             "schedule_val": self.app.schedule_combo.get(),
-            "smys_val": self.app.smys_var.get(),
-            "target_p_val": self.app.target_p_var.get(), "target_p_unit": self.app.target_p_unit.get(),
-            "max_vel_val": self.app.max_vel_var.get(),
-            "p_design_val": self.app.p_design_var.get(), "p_design_unit": self.app.p_design_unit.get(),
-            "factor_f": self.app.factor_f.get(), "factor_e": self.app.factor_e.get(), "factor_t": self.app.factor_t.get(),
+            "smys_val": _safe_num_var(self.app.smys_var, 0.0),
+            "target_p_val": _safe_num_var(self.app.target_p_var, 0.0), "target_p_unit": self.app.target_p_unit.get(),
+            "max_vel_val": _safe_num_var(self.app.max_vel_var, 20.0),
+            "p_design_val": _safe_num_var(self.app.p_design_var, 0.0), "p_design_unit": self.app.p_design_unit.get(),
+            "factor_f": _safe_num_var(self.app.factor_f, 0.72),
+            "factor_e": _safe_num_var(self.app.factor_e, 1.0),
+            "factor_t": _safe_num_var(self.app.factor_t, 1.0),
             "fitting_counts": fitting_data,
-            "ball_valve_kv": self.app.ball_valve_kv.get(),
+            "ball_valve_kv": _safe_num_var(self.app.ball_valve_kv, 0.0),
             "advanced_mode": self.app.advanced_mode.get()
         }
 
@@ -119,7 +163,7 @@ class StateManager:
 
         self.app.update_gas_total()
 
-        self.app.comp_type.set(data.get("comp_type", "Mol %"))
+        self.app.comp_type.set(_localized_comp_type(data.get("comp_type", "mol")))
         self.app.p_in_var.set(data.get("p_in", 0))
         self.app.p_unit.set(data.get("p_unit", "Barg"))
         self.app.t_var.set(data.get("t_val", 25))
@@ -128,7 +172,10 @@ class StateManager:
         self.app.flow_unit.set(data.get("flow_unit", "Sm³/h"))
         self.app.calc_target.set(data.get("calc_target", TARGET_PRESSURE_DROP))
         self.app.thermo_model.set(data.get("thermo_model", "CoolProp (High Accuracy EOS)"))
-        self.app.flow_type.set(data.get("flow_type", FLOW_MODE_INCOMPRESSIBLE))
+        flow_mode = normalize_flow_mode(data.get("flow_type", FLOW_MODE_COMPRESSIBLE))
+        self.app.flow_type.set(
+            get_flow_mode_label(flow_mode, t("flow_compressible"), t("flow_incompressible"))
+        )
         self.app.material_combo.set(data.get("material", "API 5L Grade B"))
         self.app._on_material_changed()
         if hasattr(self.app, "opt_weight_var"):
@@ -164,7 +211,21 @@ class StateManager:
                 if name in self.app.fitting_counts:
                     self.app.fitting_counts[name].set(val)
 
+        # Clear stale results from any previous calculation
+        self.app.last_result = None
+        self.app.schematic_state = "pending"
+        if hasattr(self.app, "results_panel"):
+            try:
+                self.app.results_panel.clear_results_table()
+                self.app.results_panel.clear_profile_table()
+                self.app.results_panel.clear_report()
+                self.app.results_panel.hide_warning()
+                self.app.results_panel.enable_csv_export(False)
+            except Exception:
+                pass
         self.app.update_ui_visibility()
+        if hasattr(self.app, "refresh_schematic"):
+            self.app.refresh_schematic()
 
     def _get_session_file_path(self):
         return get_session_file_path()

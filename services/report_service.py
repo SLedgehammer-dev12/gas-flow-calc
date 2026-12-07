@@ -28,7 +28,7 @@ class ReportService:
             return
 
         profile_data = last_result.get("profile_data")
-        if not profile_data:
+        if not profile_data or not profile_data.get("distance"):
             messagebox.showinfo(t("dialog_info"), t("no_profile"))
             return
 
@@ -42,7 +42,7 @@ class ReportService:
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
-                writer.writerow(["Mesafe (m)", "Basinc (Pa)", "Hiz (m/s)"])
+                writer.writerow([t("col_distance"), t("col_pressure"), t("col_velocity")])
                 for dist, press, vel in zip(
                     profile_data.get("distance", []),
                     profile_data.get("pressure", []),

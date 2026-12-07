@@ -347,8 +347,9 @@ class PipePanel(ttk.LabelFrame):
             self.widgets['ent_thick'].grid_remove()
 
     def lock_pipe_fields(self, lock=True):
-        state = "disabled" if lock else "readonly"
-        self.widgets['nps_combo'].config(state=state)
-        self.widgets['schedule_combo'].config(state=state)
-        self.widgets['ent_diam'].config(state=state)
-        self.widgets['ent_thick'].config(state=state)
+        combo_state = "disabled" if lock else "readonly"
+        entry_state = "disabled" if lock else "normal"
+        self.widgets['nps_combo'].config(state=combo_state)
+        self.widgets['schedule_combo'].config(state=combo_state)
+        self.widgets['ent_diam'].config(state=entry_state)
+        self.widgets['ent_thick'].config(state=entry_state)

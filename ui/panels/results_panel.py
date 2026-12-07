@@ -74,8 +74,11 @@ class ResultsPanel(ttk.Frame):
         self.widgets['tab_table'] = ttk.Frame(self.widgets['res_notebook'])
         self.widgets['res_notebook'].add(self.widgets['tab_table'], text=t("results_summary"))
 
+        res_tree_frame = ttk.Frame(self.widgets['tab_table'])
+        res_tree_frame.pack(fill="both", expand=True, padx=5, pady=5)
+
         cols = ("param", "value", "unit")
-        self.widgets['res_tree'] = ttk.Treeview(self.widgets['tab_table'], columns=cols, show="headings", height=20)
+        self.widgets['res_tree'] = ttk.Treeview(res_tree_frame, columns=cols, show="headings", height=20)
         self.widgets['res_tree'].heading("param", text=t("result_parameter"))
         self.widgets['res_tree'].heading("value", text=t("result_value"))
         self.widgets['res_tree'].heading("unit", text=t("result_unit"))
@@ -88,14 +91,20 @@ class ResultsPanel(ttk.Frame):
         self.widgets['res_tree'].tag_configure("warning", foreground="orange")
         self.widgets['res_tree'].tag_configure("error", foreground="red")
 
-        self.widgets['res_tree'].pack(fill="both", expand=True, padx=5, pady=5)
+        res_scroll = ttk.Scrollbar(res_tree_frame, orient="vertical", command=self.widgets['res_tree'].yview)
+        self.widgets['res_tree'].configure(yscrollcommand=res_scroll.set)
+        self.widgets['res_tree'].pack(side="left", fill="both", expand=True)
+        res_scroll.pack(side="right", fill="y")
 
         # 1.1 Akış Profili Sekmesi
         self.widgets['tab_profile'] = ttk.Frame(self.widgets['res_notebook'])
         self.widgets['res_notebook'].add(self.widgets['tab_profile'], text=t("results_profile_data"))
 
+        prof_tree_frame = ttk.Frame(self.widgets['tab_profile'])
+        prof_tree_frame.pack(fill="both", expand=True, padx=5, pady=5)
+
         prof_cols = ("distance", "pressure", "velocity")
-        self.widgets['prof_tree'] = ttk.Treeview(self.widgets['tab_profile'], columns=prof_cols, show="headings", height=15)
+        self.widgets['prof_tree'] = ttk.Treeview(prof_tree_frame, columns=prof_cols, show="headings", height=15)
         self.widgets['prof_tree'].heading("distance", text=t("col_distance"))
         self.widgets['prof_tree'].heading("pressure", text=t("col_pressure"))
         self.widgets['prof_tree'].heading("velocity", text=t("col_velocity"))
@@ -104,7 +113,10 @@ class ResultsPanel(ttk.Frame):
         self.widgets['prof_tree'].column("pressure", width=120, anchor="center")
         self.widgets['prof_tree'].column("velocity", width=120, anchor="center")
 
-        self.widgets['prof_tree'].pack(fill="both", expand=True, padx=5, pady=5)
+        prof_scroll = ttk.Scrollbar(prof_tree_frame, orient="vertical", command=self.widgets['prof_tree'].yview)
+        self.widgets['prof_tree'].configure(yscrollcommand=prof_scroll.set)
+        self.widgets['prof_tree'].pack(side="left", fill="both", expand=True)
+        prof_scroll.pack(side="right", fill="y")
 
         self.widgets['btn_export_csv'] = ttk.Button(self.widgets['tab_profile'], text=t("export_csv"), command=self.app.export_profile_to_csv, state="disabled")
         self.widgets['btn_export_csv'].pack(pady=5)
@@ -129,6 +141,12 @@ class ResultsPanel(ttk.Frame):
         self.widgets['res_notebook'].add(self.widgets['tab_charts'], text=t("results_charts"))
         self.widgets['charts_container'] = ttk.Frame(self.widgets['tab_charts'])
         self.widgets['charts_container'].pack(fill="both", expand=True, padx=5, pady=5)
+
+        # 5. 3D Boru Hattı Görünümü Sekmesi
+        self.widgets['tab_3d'] = ttk.Frame(self.widgets['res_notebook'])
+        self.widgets['res_notebook'].add(self.widgets['tab_3d'], text=t("results_view_3d"))
+        self.widgets['view3d_container'] = ttk.Frame(self.widgets['tab_3d'])
+        self.widgets['view3d_container'].pack(fill="both", expand=True, padx=5, pady=5)
 
     # ── Results API ──
 
@@ -172,7 +190,7 @@ class ResultsPanel(ttk.Frame):
     def show_summary(self, message):
         self.widgets['summary_label'].config(text=message)
         try:
-            self.widgets['summary_card'].pack(fill="x", pady=(0, 5), before=self.widgets['warning_card'])
+            self.widgets['summary_card'].pack(fill="x", pady=(0, 5), before=self.widgets['progress_container'].master)
         except tk.TclError:
             self.widgets['summary_card'].pack(fill="x", pady=(0, 5))
 
@@ -200,6 +218,7 @@ class ResultsPanel(ttk.Frame):
             "schematic": self.widgets['tab_schematic'],
             "report": self.widgets['tab_text'],
             "charts": self.widgets['tab_charts'],
+            "view3d": self.widgets['tab_3d'],
         }
         if tab_name in tab_map:
             self.widgets['res_notebook'].select(tab_map[tab_name])

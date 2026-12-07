@@ -9,22 +9,28 @@ from target_utils import (
     TARGET_MAX_LENGTH,
     TARGET_MIN_DIAMETER,
 )
+from ui.widgets import ValidationHelper
+
 
 class GasFlowController:
     def __init__(self, calculator=None):
         self.calculator = calculator or GasFlowCalculator()
-        
+
     def _parse_float(self, val, default=0.0):
-        try:
-            return float(val) if val else default
-        except (ValueError, TypeError):
+        if val is None or val == "":
             return default
-            
+        if isinstance(val, (int, float)):
+            return float(val)
+        parsed = ValidationHelper.parse_float(val, default)
+        return default if parsed is None else parsed
+
     def _parse_int(self, val, default=0):
-        try:
-            return int(val) if val else default
-        except (ValueError, TypeError):
+        if val is None or val == "":
             return default
+        if isinstance(val, int):
+            return val
+        parsed = ValidationHelper.parse_int(val, default)
+        return default if parsed is None else parsed
 
     def prepare_inputs(self, ui_state, mole_fractions_override=None):
         """Converts raw UI state dict into calculations input dict and validates it."""
@@ -46,20 +52,29 @@ class GasFlowController:
                     mole_fractions = {k: self._parse_float(v)/total_mole for k, v in gas_components.items() if self._parse_float(v) > 0}
                     
         comp_type_str = str(ui_state.get("comp_type", "")).strip().casefold()
-        mass_labels = {"kütle %", "kutle %", "mass %", t("mass_percent", "Kütle %").strip().casefold()}
+        mass_labels = {"mass", "kütle %", "kutle %", "mass %", t("mass_percent", "Kütle %").strip().casefold()}
         if comp_type_str in mass_labels and mole_fractions:
             mole_fractions = self.calculator.mass_to_mole_fraction(mole_fractions)
             
         # 2. Basic Params Validation (convert pressure & temperature to SI first)
         p_in_val = self._parse_float(ui_state.get("p_in", 0))
-        P_in = convert_pressure_to_pa(p_in_val, ui_state.get("p_unit"))
-        if p_in_val <= 0 or P_in <= 0:
+        p_unit_val = ui_state.get("p_unit") or "Barg"
+        try:
+            P_in = convert_pressure_to_pa(p_in_val, p_unit_val)
+        except ValueError:
+            P_in = 0.0
+        # Allow 0 Barg (1.01325 Bara > 0), reject non-positive absolute pressure or negative gauge below vacuum
+        if P_in <= 0:
             errors.append(t("val_pressure_positive", "Giriş basıncı pozitif olmalıdır."))
         if P_in > 1001.5e5:
             errors.append(t("val_pressure_max", "Giriş basıncı 1000 bar'dan büyük olamaz."))
 
         t_val = self._parse_float(ui_state.get("t_val", 25))
-        T = convert_temperature_to_k(t_val, ui_state.get("t_unit", "°C"))
+        t_unit_val = ui_state.get("t_unit") or "°C"
+        try:
+            T = convert_temperature_to_k(t_val, t_unit_val)
+        except ValueError:
+            T = 0.0
         if T <= 0:
             errors.append(t("val_temp_abs_zero", "Sıcaklık mutlak sıfırdan büyük olmalıdır."))
         if T > 773.15:
@@ -81,18 +96,32 @@ class GasFlowController:
         flow_type = ui_state.get("flow_type")
         flow_mode = normalize_flow_mode(flow_type)
         
+        target_p_unit = ui_state.get("target_p_unit") or "Barg"
+        try:
+            abs_pa_target = convert_pressure_to_pa(target_p_val, target_p_unit)
+        except ValueError:
+            abs_pa_target = 0.0
+
         if target == TARGET_PRESSURE_DROP:
             if len_val <= 0: errors.append(t("val_length_positive", "Boru uzunluğu pozitif olmalıdır."))
             if diam_val <= 0: errors.append(t("val_diameter_positive", "Boru çapı pozitif olmalıdır."))
             if thick_val >= diam_val / 2: errors.append(t("val_thickness_range", "Et kalınlığı yarıçaptan küçük olmalıdır."))
         elif target == TARGET_MAX_LENGTH:
-            if target_p_val <= 0: errors.append(t("val_target_pressure_positive", "Hedef çıkış basıncı pozitif olmalıdır."))
+            if target_p_val <= 0 or abs_pa_target <= 0:
+                errors.append(t("val_target_pressure_positive", "Hedef çıkış basıncı pozitif olmalıdır."))
+            elif P_in > 0 and abs_pa_target >= P_in:
+                errors.append(t("val_target_pressure_below_inlet", "Hedef çıkış basıncı giriş basıncından küçük olmalıdır."))
             if diam_val <= 0: errors.append(t("val_diameter_positive", "Boru çapı pozitif olmalıdır."))
         elif target == TARGET_MIN_DIAMETER:
             if max_vel <= 0: errors.append(t("val_max_velocity_positive", "Maksimum hız limiti pozitif olmalıdır."))
             if p_design_val <= 0: errors.append(t("val_design_pressure_positive", "Tasarım basıncı pozitif olmalıdır."))
             if flow_mode != FLOW_MODE_INCOMPRESSIBLE and len_val <= 0:
                 errors.append(t("val_length_required_compressible", "Sıkıştırılabilir akış çap hesabı için boru uzunluğu gereklidir."))
+            factor_f = self._parse_float(ui_state.get("factor_f", 0.72))
+            factor_e = self._parse_float(ui_state.get("factor_e", 1.0))
+            factor_t = self._parse_float(ui_state.get("factor_t", 1.0))
+            if factor_f <= 0 or factor_e <= 0 or factor_t <= 0:
+                errors.append(t("val_design_factors_positive", "Tasarım faktörleri (F, E, T) pozitif olmalıdır."))
 
         D_inner = diam_val - 2 * thick_val
         if target != TARGET_MIN_DIAMETER and D_inner <= 0:
@@ -105,12 +134,8 @@ class GasFlowController:
         if errors:
             return None, errors
             
-        # Target pressure conversion
-        target_p_unit = ui_state.get("target_p_unit", "Barg")
-        abs_pa_target = convert_pressure_to_pa(target_p_val, target_p_unit)
-        
         # Design pressure conversion
-        p_design_unit = ui_state.get("p_design_unit", "Barg")
+        p_design_unit = ui_state.get("p_design_unit") or "Barg"
         abs_pa_design = convert_pressure_to_pa(p_design_val, p_design_unit)
         P_design_gauge = max(0, abs_pa_design - 101325)
         

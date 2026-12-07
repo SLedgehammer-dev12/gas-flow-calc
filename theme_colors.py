@@ -21,6 +21,7 @@ def resolve_colors(theme_name, card_key="card", text_key="txt_dark"):
         "card_bg": palette.get(card_key, "#ffffff"),
         "card_fg": palette.get(text_key, "#1c2032"),
         "accent": palette.get("accent", "#1a237e"),
+        "accent2": palette.get("accent2", "#283593"),
         "accent_light": palette.get("accent_light", "#e8eaf6"),
         "success": palette.get("success", "#2e7d32"),
         "warn": palette.get("warn", "#e65100"),

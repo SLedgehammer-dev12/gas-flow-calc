@@ -50,10 +50,44 @@ def _format_composition_section(inputs):
     if not mole_fractions:
         return ""
 
-    items = sorted(mole_fractions.items(), key=lambda item: item[1], reverse=True)
+    items = sorted(
+        mole_fractions.items(),
+        key=lambda item: safe_number(item[1], 0.0) or 0.0,
+        reverse=True,
+    )
     lines = [t("report_composition_section")]
     for gas, fraction in items:
         lines.append(f"{_component_label(gas)}: {safe_format(100.0 * safe_number(fraction, 0.0), '.3f')} mol %")
+    return "\n".join(lines) + "\n\n"
+
+
+def _format_advanced_section(result):
+    lines = []
+    choked = result.get("choked_status")
+    if choked and choked != "N/A":
+        lines.append(f"{t('label_choked_status')}: {safe_text(choked)}")
+    erosion = result.get("erosion_velocity")
+    if erosion is not None:
+        lines.append(f"{t('label_erosion_velocity')}: {safe_format(erosion, '.2f')} {t('label_velocity_ms')}")
+    empirical = result.get("empirical") or {}
+    if empirical:
+        for key, label_key in (
+            ("weymouth", "label_empirical_weymouth"),
+            ("panhandle_a", "label_empirical_panhandle_a"),
+            ("panhandle_b", "label_empirical_panhandle_b"),
+        ):
+            entry = empirical.get(key)
+            if isinstance(entry, dict):
+                dp = safe_number(entry.get("delta_p"), 0.0) / 1e5
+                p_out = safe_number(entry.get("P_out"), 0.0) / 1e5
+                lines.append(
+                    f"{t(label_key)}: ΔP={safe_format(dp, '.4f')} {t('label_pressure_bar')}, "
+                    f"P_out={safe_format(p_out, '.4f')} {t('label_pressure_bara')}"
+                )
+            elif entry is not None:
+                lines.append(f"{t(label_key)}: {safe_format(safe_number(entry, 0.0) / 1e5, '.4f')} {t('label_pressure_bar')}")
+    if not lines:
+        return ""
     return "\n".join(lines) + "\n\n"
 
 
@@ -129,6 +163,7 @@ def format_pressure_drop_report(inputs, result):
     report += f"{t('label_outlet_velocity')}: {safe_format(result['velocity_out'], '.2f')} {t('label_velocity_ms')}\n"
     report += f"{t('label_reynolds')}: {safe_format(result['Re'], '.0f')}\n"
     report += f"{t('label_friction_factor')}: {safe_format(result['f'], '.5f')}\n\n"
+    report += _format_advanced_section(result)
     report += _format_fluid_sections(inputs, result)
     return report
 
@@ -150,6 +185,7 @@ def format_max_length_report(inputs, result):
         report += f"{t('label_outlet_velocity')}: {safe_format(result.get('velocity_out'), '.2f')} {t('label_velocity_ms')}\n"
         report += f"{t('label_outlet_pressure')}: {safe_format((safe_number(result.get('P_out'), 0.0) / 1e5), '.4f')} {t('label_pressure_bara')}\n"
         report += f"{t('label_friction_factor')}: {safe_format(result.get('f'), '.5f')}\n\n"
+        report += _format_advanced_section(result)
     report += _format_fluid_sections(inputs, result)
     return report
 
@@ -158,11 +194,16 @@ def format_min_diameter_report(inputs, result):
     report = t("report_title") + "\n"
     report += t("report_target_min_diameter") + "\n"
     report += _format_phase_section(result)
+    if "error" in result:
+        report += f"{t('label_error')}: {safe_text(result['error'])}\n\n"
+        report += _format_fluid_sections(inputs, result)
+        return report
+
     report += f"{t('label_max_velocity_limit')}: {safe_format(result['max_vel'], '.2f')} m/s\n"
     report += f"{t('label_min_diameter_required')}: {safe_format(result['D_min_inner_mm'], '.2f')} {t('unit_mm')}\n"
     report += f"{t('label_actual_flow_rate')}: {safe_format(result['flow_rate_actual'], '.4f')} m3/s\n\n"
 
-    if not result["selected_pipe"]:
+    if not result.get("selected_pipe"):
         report += t("label_no_suitable_pipe") + "\n\n"
         report += _format_fluid_sections(inputs, result)
         return report
@@ -181,6 +222,7 @@ def format_min_diameter_report(inputs, result):
     report += f'{t("label_outlet_velocity")}: {safe_format(result["velocity_out"], ".2f")} {t("label_velocity_ms")}\n'
     report += f'{t("label_outlet_pressure")}: {safe_format((safe_number(result["P_out"], 0.0) / 1e5), ".4f")} {t("label_pressure_bara")}\n'
     report += f'{t("label_status")}: {safe_text(result["velocity_status"])}\n\n'
+    report += _format_advanced_section(result)
     report += _format_fluid_sections(inputs, result)
 
     alternatives = result.get("alternatives") or {}

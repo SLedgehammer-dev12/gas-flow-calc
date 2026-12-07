@@ -75,6 +75,14 @@ class GasPanel(ttk.LabelFrame):
         self.widgets['gas_list_canvas'].pack(side="left", fill="x", expand=True)
         scrollbar.pack(side="right", fill="y")
 
+        def _on_mousewheel(event):
+            delta = -1 * (event.delta // 120) if abs(event.delta) >= 120 else (-1 if event.delta > 0 else 1)
+            self.widgets['gas_list_canvas'].yview_scroll(delta, "units")
+
+        self.widgets['gas_list_canvas'].bind("<MouseWheel>", _on_mousewheel)
+        self.widgets['gas_list_canvas'].bind("<Button-4>", lambda e: self.widgets['gas_list_canvas'].yview_scroll(-1, "units"))
+        self.widgets['gas_list_canvas'].bind("<Button-5>", lambda e: self.widgets['gas_list_canvas'].yview_scroll(1, "units"))
+
         # ── Alt Bar: Bileşim Türü + Yüzde Progress Bar ───────
         bottom = ttk.Frame(self)
         bottom.pack(fill="x", pady=(6, 0))
@@ -127,8 +135,8 @@ class GasPanel(ttk.LabelFrame):
         if not gas_name or gas_name == t("select_gas"):
             return
 
-        gas_id = next(k for k, v in COOLPROP_GASES.items() if v["name"] == gas_name)
-        if gas_id in self.app.gas_components:
+        gas_id = next((k for k, v in COOLPROP_GASES.items() if v["name"] == gas_name), None)
+        if gas_id is None or gas_id in self.app.gas_components:
             return
 
         var = tk.StringVar(value="0")
@@ -141,7 +149,6 @@ class GasPanel(ttk.LabelFrame):
         entry = ttk.Entry(row_frame, textvariable=var, width=8)
         entry.pack(side="left", padx=5)
 
-        entry.bind("<KeyRelease>", lambda e: self.update_gas_total())
         var.trace_add("write", lambda *args: self.update_gas_total())
 
         ttk.Button(row_frame, text="X", width=3, command=lambda: self.remove_gas(gas_id, row_frame)).pack(side="left")
@@ -197,12 +204,14 @@ class GasPanel(ttk.LabelFrame):
 
     def check_gas_composition(self):
         from tkinter import messagebox
+        from ui.widgets import ValidationHelper
         total = 0.0
         raw_values = {}
 
         for gas_id, var in self.app.gas_components.items():
             try:
-                val = float(var.get())
+                parsed = ValidationHelper.parse_float(var.get(), 0.0)
+                val = parsed if parsed is not None else 0.0
             except (ValueError, tk.TclError):
                 val = 0.0
             if val > 0:
@@ -210,7 +219,7 @@ class GasPanel(ttk.LabelFrame):
                 total += val
 
         if total <= 0:
-            return (False, 0, {}, False, "Gaz bilesenleri toplami 0'dan buyuk olmalidir.")
+            return (False, 0, {}, False, t("val_mole_total_positive", "Gaz bilesenleri toplami 0'dan buyuk olmalidir."))
 
         tolerance = 0.01
 

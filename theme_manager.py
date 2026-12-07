@@ -133,6 +133,7 @@ class ThemeManager:
                   foreground=[("selected", ACCENT)],
                   font=[("selected", (FONT_FAMILY, 9, "bold"))])
 
+        accent_fg = "#000000" if self.current_theme == "contrast" else "#ffffff"
         style.configure("TButton",
                         font=(FONT_FAMILY, 10),
                         padding=[8, 5],
@@ -141,7 +142,7 @@ class ThemeManager:
                         relief="flat")
         style.map("TButton",
                   background=[("active", ACCENT), ("pressed", ACCENT2)],
-                  foreground=[("active", "#ffffff")])
+                  foreground=[("active", accent_fg)])
 
         style.configure("SegBtn.TButton",
                         font=(FONT_FAMILY, 9),
@@ -156,7 +157,7 @@ class ThemeManager:
                         font=(FONT_FAMILY, 9, "bold"),
                         padding=[8, 4],
                         background=ACCENT,
-                        foreground="#ffffff",
+                        foreground=accent_fg,
                         relief="flat")
         style.map("SegBtnActive.TButton",
                   background=[("active", ACCENT2)])
@@ -197,6 +198,15 @@ class ThemeManager:
         style.map("TEntry",
                   fieldbackground=[("focus", ACCENT_LIGHT)])
 
+        err_entry_bg = "#3d1b1b" if self.current_theme == "dark" else ("#330000" if self.current_theme == "contrast" else "#ffe6e6")
+        style.configure("Error.TEntry",
+                        padding=[4, 3],
+                        relief="flat",
+                        foreground=ERR,
+                        fieldbackground=err_entry_bg)
+        style.map("Error.TEntry",
+                  fieldbackground=[("focus", err_entry_bg)])
+
         style.configure("TCombobox", padding=[4, 3], relief="flat", background=CARD, fieldbackground=CARD, foreground=TXT_DARK)
 
         style.configure("TScrollbar", background=ACCENT_LIGHT, troughcolor=BG, relief="flat")
@@ -206,6 +216,46 @@ class ThemeManager:
 
         self.app._colors = theme_colors
         self.app.root._colors = theme_colors
+        self._apply_widget_colors(theme_colors)
+
+    def _apply_widget_colors(self, colors):
+        """Update raw tk.* widgets and Treeview tags that ttk styles do not cover."""
+        card = colors["card"]
+        txt = colors["txt_dark"]
+        warn = colors["warn"]
+        err = colors["err"]
+        success = colors["success"]
+
+        if hasattr(self.app, "log_tree"):
+            try:
+                self.app.log_tree.tag_configure("INFO", foreground=txt)
+                self.app.log_tree.tag_configure("WARNING", foreground=warn)
+                self.app.log_tree.tag_configure("ERROR", foreground=err)
+            except Exception:
+                pass
+        if hasattr(self.app, "res_tree"):
+            try:
+                self.app.res_tree.tag_configure("success", foreground=success)
+                self.app.res_tree.tag_configure("warning", foreground=warn)
+                self.app.res_tree.tag_configure("error", foreground=err)
+            except Exception:
+                pass
+        if hasattr(self.app, "gas_list_canvas"):
+            try:
+                self.app.gas_list_canvas.config(bg=card)
+            except Exception:
+                pass
+        for attr in ("gas_total_label", "gas_status_label"):
+            if hasattr(self.app, attr):
+                try:
+                    getattr(self.app, attr).config(bg=card)
+                except Exception:
+                    pass
+        if hasattr(self.app, "report_text"):
+            try:
+                self.app.report_text.config(bg=card, fg=txt, insertbackground=txt)
+            except Exception:
+                pass
 
     def change_theme(self, theme_name):
         if theme_name not in THEMES:
@@ -225,7 +275,17 @@ class ThemeManager:
         self.app.refresh_schematic()
 
         if hasattr(self.app, 'charts_container') and getattr(self.app, 'last_result', None):
-            from ui.graphs import show_graphs
-            show_graphs(self.app.charts_container, self.app.last_result, app=self.app)
+            try:
+                from ui.graphs import show_graphs
+                show_graphs(self.app.charts_container, self.app.last_result, app=self.app)
+            except Exception as e:
+                self.app.log_message(f"Grafik tema guncelleme hatasi: {e}", level="WARNING")
+
+        if hasattr(self.app, 'view3d_container') and getattr(self.app, 'last_result', None):
+            try:
+                from ui.view_3d import show_3d_pipeline
+                show_3d_pipeline(self.app.view3d_container, self.app.last_result, app=self.app)
+            except Exception as e:
+                self.app.log_message(f"3D gorunum tema guncelleme hatasi: {e}", level="WARNING")
 
         self.app.log_message(f"Tema '{theme_name}' olarak degistirildi.", level="INFO")

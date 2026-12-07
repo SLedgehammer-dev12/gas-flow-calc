@@ -1,20 +1,30 @@
 import os
 import subprocess
 import sys
+import threading
 from tkinter import messagebox, filedialog
 from app_paths import get_config_path, get_install_dir, load_config, save_config
 from auth import prompt_for_admin_password
 from release_metadata import APP_VERSION
 from translations import t
-from updater import Updater, _obfuscate_token, _deobfuscate_token
+from updater import Updater
 
 
 class UpdateService:
     def __init__(self, app):
         self.app = app
         self.last_download_path = None
-        cfg = self._load_config()
         self.updater = Updater(self.app.log_message)
+
+    def _run_on_ui(self, fn):
+        root = getattr(self.app, "root", None)
+        if root is not None and hasattr(root, "after"):
+            try:
+                root.after(0, fn)
+                return
+            except Exception:
+                pass
+        fn()
 
     def _load_config(self):
         path = get_config_path()
@@ -27,7 +37,10 @@ class UpdateService:
                 pass
         return {}
 
-    def silent_check(self):
+    def silent_check(self, async_mode=False):
+        if async_mode:
+            threading.Thread(target=self.silent_check, kwargs={"async_mode": False}, daemon=True).start()
+            return
         try:
             if getattr(self.updater, "private_repo", False) and not self.updater.github_token:
                 self.app.log_message(t("update_private_repo_skip"), level="INFO")
@@ -38,62 +51,102 @@ class UpdateService:
         except Exception as e:
             self.app.log_message(f"Silent update check failed: {e}", level="WARNING")
 
-    def check(self):
+    def check(self, async_mode=False):
+        if async_mode:
+            self.app.log_message(t("update_checking"))
+            def _worker():
+                try:
+                    info = self.updater.check_for_update(current_version=APP_VERSION)
+                    self._run_on_ui(lambda: self._handle_check_result(info, async_mode=True))
+                except Exception as e:
+                    err = str(e)
+                    self._run_on_ui(lambda: messagebox.showerror(t("dialog_error"), err))
+            threading.Thread(target=_worker, daemon=True).start()
+            return
         try:
             self.app.log_message(t("update_checking"))
             info = self.updater.check_for_update(current_version=APP_VERSION)
-            if not info:
-                messagebox.showinfo(t("dialog_update"), t("update_config_error"))
-                return
-            if info["has_update"]:
-                body = info.get('body', '')
-                preview = (body[:500] + ('...' if len(body) > 500 else '')) if body else 'N/A'
-                msg = (
-                    f"{t('update_new_version')}: {info['latest_version']}\n\n"
-                    f"{t('update_changes')}: {preview}\n\n"
-                    f"{t('update_download_ask')}"
-                )
-                if messagebox.askyesno(t("update_available"), msg):
-                    self.download_latest()
-            else:
-                messagebox.showinfo(t("dialog_update"), t("update_up_to_date"))
+            self._handle_check_result(info, async_mode=False)
         except Exception as e:
             messagebox.showerror(t("dialog_error"), str(e))
 
-    def download_latest(self):
+    def _handle_check_result(self, info, async_mode=False):
+        if not info:
+            messagebox.showinfo(t("dialog_update"), t("update_config_error"))
+            return
+        if info["has_update"]:
+            body = info.get('body', '')
+            preview = (body[:500] + ('...' if len(body) > 500 else '')) if body else 'N/A'
+            msg = (
+                f"{t('update_new_version')}: {info['latest_version']}\n\n"
+                f"{t('update_changes')}: {preview}\n\n"
+                f"{t('update_download_ask')}"
+            )
+            if messagebox.askyesno(t("update_available"), msg):
+                self.download_latest(async_mode=async_mode)
+        else:
+            messagebox.showinfo(t("dialog_update"), t("update_up_to_date"))
+
+    def download_latest(self, async_mode=False):
+        if async_mode:
+            def _fetch_info():
+                try:
+                    asset_info = self.updater.get_latest_asset_info()
+                    self._run_on_ui(lambda: self._prompt_and_download(asset_info, async_mode=True))
+                except Exception as e:
+                    err = str(e)
+                    self._run_on_ui(lambda: messagebox.showerror(t("dialog_error"), err))
+            threading.Thread(target=_fetch_info, daemon=True).start()
+            return
         try:
             asset_info = self.updater.get_latest_asset_info()
-            if not asset_info:
-                messagebox.showinfo(t("dialog_info"), t("update_no_asset"))
-                return
-            filename = self._get_filename(asset_info)
-            save_path = filedialog.asksaveasfilename(
-                initialfile=filename or "Gas_Flow_Calc_Update.zip",
-                defaultextension=".zip",
-                filetypes=[("Zip files", "*.zip"), ("Exe files", "*.exe"), ("All files", "*.*")],
-            )
-            if not save_path:
-                self.app.log_message(t("update_download_cancelled"), level="INFO")
-                return
-
-            self.app.log_message(t("update_downloading"))
-            asset_path = self.updater.download_latest_asset(destination_path=save_path)
-            if asset_path:
-                self.last_download_path = asset_path
-                if asset_path.lower().endswith(".zip"):
-                    if messagebox.askyesno(t("dialog_info"),
-                        f"{t('update_downloaded')}: {asset_path}\n\n{t('update_apply_ask')}"):
-                        self._apply_update(asset_path)
-                    else:
-                        messagebox.showinfo(t("dialog_info"), t("update_later"))
-                else:
-                    msg = f"{t('update_downloaded')}: {asset_path}\n\n{t('update_exe_ready')}\n\n{t('update_open_folder_ask')}"
-                    if messagebox.askyesno(t("dialog_info"), msg):
-                        self._open_folder(asset_path)
-            else:
-                messagebox.showinfo(t("dialog_info"), t("update_no_asset"))
+            self._prompt_and_download(asset_info, async_mode=False)
         except Exception as e:
             messagebox.showerror(t("dialog_error"), str(e))
+
+    def _prompt_and_download(self, asset_info, async_mode=False):
+        if not asset_info:
+            messagebox.showinfo(t("dialog_info"), t("update_no_asset"))
+            return
+        filename = self._get_filename(asset_info)
+        save_path = filedialog.asksaveasfilename(
+            initialfile=filename or "Gas_Flow_Calc_Update.zip",
+            defaultextension=".zip",
+            filetypes=[("Zip files", "*.zip"), ("Exe files", "*.exe"), ("All files", "*.*")],
+        )
+        if not save_path:
+            self.app.log_message(t("update_download_cancelled"), level="INFO")
+            return
+
+        self.app.log_message(t("update_downloading"))
+        if async_mode:
+            def _dl_worker():
+                try:
+                    asset_path = self.updater.download_latest_asset(destination_path=save_path)
+                    self._run_on_ui(lambda: self._handle_downloaded(asset_path))
+                except Exception as e:
+                    err = str(e)
+                    self._run_on_ui(lambda: messagebox.showerror(t("dialog_error"), err))
+            threading.Thread(target=_dl_worker, daemon=True).start()
+        else:
+            asset_path = self.updater.download_latest_asset(destination_path=save_path)
+            self._handle_downloaded(asset_path)
+
+    def _handle_downloaded(self, asset_path):
+        if asset_path:
+            self.last_download_path = asset_path
+            if asset_path.lower().endswith(".zip"):
+                if messagebox.askyesno(t("dialog_info"),
+                    f"{t('update_downloaded')}: {asset_path}\n\n{t('update_apply_ask')}"):
+                    self._apply_update(asset_path)
+                else:
+                    messagebox.showinfo(t("dialog_info"), t("update_later"))
+            else:
+                msg = f"{t('update_downloaded')}: {asset_path}\n\n{t('update_exe_ready')}\n\n{t('update_open_folder_ask')}"
+                if messagebox.askyesno(t("dialog_info"), msg):
+                    self._open_folder(asset_path)
+        else:
+            messagebox.showinfo(t("dialog_info"), t("update_no_asset"))
 
     def _get_filename(self, asset_info):
         return asset_info.get("name", None)
@@ -122,7 +175,7 @@ class UpdateService:
         if os.path.exists(cfg_path):
             self._open_path(cfg_path)
         else:
-            messagebox.showinfo("Bilgi", f"Yapilandirma dosyasi bulunamadi: {cfg_path}")
+            messagebox.showinfo(t("dialog_info"), t("config_not_found").format(path=cfg_path))
 
     def apply_update_from_file(self):
         if not prompt_for_admin_password(self.app.root):
@@ -137,12 +190,12 @@ class UpdateService:
             target_dir = get_install_dir()
             info = self.updater.apply_update_from_zip(zip_path, target_dir)
             backup = info.get("backup_dir") if info else None
-            msg = "Guncelleme uygulandi. Uygulamayi yeniden baslatmaniz onerilir."
+            msg = t("update_applied_msg")
             if backup:
-                msg += f"\n\nYedek: {backup}"
-            messagebox.showinfo("Guncelleme", msg)
+                msg += f"\n\n{t('update_backup_label')}: {backup}"
+            messagebox.showinfo(t("dialog_update"), msg)
         except Exception as e:
-            messagebox.showerror("Guncelleme Hatasi", str(e))
+            messagebox.showerror(t("update_error_title"), str(e))
 
     def apply_update(self, zip_path):
         self._apply_update(zip_path)

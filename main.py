@@ -6,6 +6,7 @@ import threading
 import queue
 import time
 import os
+import subprocess
 import sys
 
 # Modüler importlar
@@ -191,6 +192,7 @@ class GasFlowCalculatorApp:
                     self.log_message(f"Changelog dismiss kayit hatasi: {e}", level="ERROR")
             top.destroy()
 
+        top.protocol("WM_DELETE_WINDOW", on_close)
         btn = ttk.Button(top, text="Tamam / OK", command=on_close)
         btn.pack(pady=10)
 
@@ -261,7 +263,9 @@ class GasFlowCalculatorApp:
             # Oturum verilerini kaydet (dil değişikliği sırasında veri kaybını önle)
             self._save_session_for_lang_change()
             self.root.destroy()
-            os.execl(sys.executable, sys.executable, *sys.argv)
+            cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, *sys.argv]
+            subprocess.Popen(cmd)
+            sys.exit(0)
 
     def change_theme(self, theme_name):
         self.theme.change_theme(theme_name)
@@ -386,6 +390,8 @@ class GasFlowCalculatorApp:
         self.progress_value = 0
         self.progress.is_calculating = False
         self.progress.progress_value = 0
+        if hasattr(self, "results_panel"):
+            self.results_panel.widgets['is_calculating'] = False
         self.progress.reset()
     
     def _setup_schematic_bindings(self):
@@ -405,6 +411,11 @@ class GasFlowCalculatorApp:
         self.thick_var.trace_add("write", self._schedule_schematic_update)
         self.target_p_var.trace_add("write", self._schedule_schematic_update)
         self.max_vel_var.trace_add("write", self._schedule_schematic_update)
+
+        # Birim değişikliklerinde de şemayı güncelle
+        for combo_attr in ("p_unit", "t_unit", "flow_unit", "target_p_unit"):
+            if hasattr(self, combo_attr):
+                getattr(self, combo_attr).bind("<<ComboboxSelected>>", self._schedule_schematic_update, add="+")
         
         # Debounce için timer ID
         self._schematic_update_timer = None
@@ -430,6 +441,8 @@ class GasFlowCalculatorApp:
     
     def _schedule_schematic_update(self, *args):
         """Şema güncellemesini 300ms gecikmeyle planla (debounce)."""
+        if getattr(self, "schematic_state", "pending") == "completed" and not getattr(self, "is_calculating", False):
+            self.schematic_state = "pending"
         if self._schematic_update_timer:
             self.root.after_cancel(self._schematic_update_timer)
         self._schematic_update_timer = self.root.after(300, self.refresh_schematic)
@@ -457,19 +470,29 @@ class GasFlowCalculatorApp:
     
     def _poll_log_queue(self):
         """Ana thread'de periyodik olarak log kuyruğunu kontrol et."""
+        try:
+            if not self.root.winfo_exists():
+                return
+        except tk.TclError:
+            return
         self.process_log_queue()
         self.root.after(200, self._poll_log_queue)
 
     def process_log_queue(self):
-        while not self.log_queue.empty():
-            entry = self.log_queue.get()
+        processed = 0
+        while processed < 100:
+            try:
+                entry = self.log_queue.get_nowait()
+            except queue.Empty:
+                break
+            processed += 1
             self.all_logs.append(entry)
             
             # Filtre kontrolü
             current_filter = self.log_filter_var.get()
             if current_filter == t("log_all") or entry["level"] == current_filter:
                 self.log_tree.insert("", "end", values=(entry["time"], entry["level"], entry["message"]), tags=(entry["level"],))
-                self.log_tree.yview_moveto(1) # Otomatik kaydır
+                self.log_tree.yview_moveto(1)  # Otomatik kaydır
 
     def apply_log_filter(self, event=None):
         self.log_panel.apply_log_filter(event)
@@ -488,7 +511,7 @@ class GasFlowCalculatorApp:
                  font=(FONT_FAMILY, 8), bg="#1a237e", fg="#c5cae9").pack(side="left")
 
         # Sağ: Durum etiketleri
-        self.footer_status = tk.Label(footer, text="Hazır",
+        self.footer_status = tk.Label(footer, text=t("status_ready"),
                                       font=(FONT_FAMILY, 8, "bold"),
                                       bg="#1a237e", fg="#a5d6a7")
         self.footer_status.pack(side="right", padx=8)
@@ -503,20 +526,33 @@ class GasFlowCalculatorApp:
                                     bg="#1a237e", fg="#b0bec5")
         self.footer_time.pack(side="right", padx=8)
 
-    def _update_footer(self, status="Hazır", calc_time_ms=None):
+    def _update_footer(self, status=None, calc_time_ms=None):
         """Durum çubuğunu günceller."""
+        if status is None:
+            status = t("status_ready")
         try:
             model_short = {
                 "CoolProp (High Accuracy EOS)": "CoolProp",
+                "AGA-8 GERG-2008": "AGA-8 GERG-2008",
+                "AGA-8 DETAIL": "AGA-8 DETAIL",
                 "Peng-Robinson (PR EOS)": "PR-EOS",
                 "Soave-Redlich-Kwong (SRK EOS)": "SRK",
                 "Pseudo-Critical (Kay's Rule)": "Kay's Rule",
+                "GERG-88 (Virial EOS)": "GERG-88",
             }.get(self.thermo_model.get(), self.thermo_model.get())
 
             self.footer_model.config(text=f"⚙ {model_short}")
 
-            color_map = {"Hazır": "#a5d6a7", "Hesaplanıyor...": "#ffcc80",
-                         "Tamamlandı": "#a5d6a7", "Hata": "#ef9a9a"}
+            color_map = {
+                t("status_ready"): "#a5d6a7",
+                t("status_calculating"): "#ffcc80",
+                t("status_completed"): "#a5d6a7",
+                t("status_error"): "#ef9a9a",
+                "Hazır": "#a5d6a7", "Hesaplanıyor...": "#ffcc80",
+                "Tamamlandı": "#a5d6a7", "Hata": "#ef9a9a",
+                "Ready": "#a5d6a7", "Calculating...": "#ffcc80",
+                "Completed": "#a5d6a7", "Error": "#ef9a9a",
+            }
             col = color_map.get(status, "#cfd8dc")
             self.footer_status.config(text=status, fg=col)
 
@@ -640,21 +676,22 @@ class GasFlowCalculatorApp:
 
         # 3. Arayüzü Kilitle ve Progress Başlat
         self._active_calc_target = inputs["target"]
+        self._active_ui_state = ui_state
         self.results_panel.set_calculating(True)
         self.schematic_state = "calculating"
-        self.update_progress(0, "Baslatiliyor...")
+        self.update_progress(0, t("progress_starting"))
         self.refresh_schematic()
-        self._update_footer("Hesaplanıyor...")
+        self._update_footer(t("status_calculating"))
         self._calc_start_time = time.time()
         
         self.results_panel.clear_report()
         
         if normalization_info:
             self.results_panel.append_report(f"\u26a0\ufe0f {normalization_info['message']}\n\n")
-        self.results_panel.append_report("Hesaplama baslatildi...\n")
+        self.results_panel.append_report(t("report_calc_started"))
 
         # 4. Thread Başlat
-        threading.Thread(target=self.run_calculation_thread, args=(inputs,), daemon=True).start()
+        threading.Thread(target=self.run_calculation_thread, args=(inputs, ui_state), daemon=True).start()
         
         # 5. Progress animasyonu başlat
         self._start_progress_animation()
@@ -664,7 +701,7 @@ class GasFlowCalculatorApp:
         self.progress.is_calculating = self.results_panel.widgets['is_calculating']
         self.progress.start_animation()
 
-    def run_calculation_thread(self, inputs):
+    def run_calculation_thread(self, inputs, ui_state=None):
         try:
             # Kullanicidan gelen mole_fractions degisti mi kontrol et
             self.calculator.clear_thermo_cache(
@@ -684,9 +721,9 @@ class GasFlowCalculatorApp:
                 result = self.calculator.calculate_min_diameter(inputs)
                 report = format_min_diameter_report(inputs, result)
             else:
-                report = "Bu özellik henüz V5 arayüzüne tam entegre edilmedi."
+                report = "Unsupported target."
 
-            self.calc_queue.put(("SUCCESS", {"report": report, "result": result}))
+            self.calc_queue.put(("SUCCESS", {"report": report, "result": result, "ui_state": ui_state, "target": target}))
         except Exception as e:
             self.calc_queue.put(("ERROR", str(e)))
 
@@ -695,18 +732,18 @@ class GasFlowCalculatorApp:
             status, data = self.calc_queue.get_nowait()
             
             # Hesaplama tamamlandi - progress'i %100 yap
-            self.update_progress(100, "Tamamlandi!")
+            self.update_progress(100, t("progress_done"))
             self.root.after(500, self.reset_progress_button)
             
             if status == "SUCCESS":
                 elapsed_ms = int((time.time() - getattr(self, '_calc_start_time', 0)) * 1000)
-                self._update_footer("Tamamlandı", calc_time_ms=elapsed_ms)
+                self._update_footer(t("status_completed"), calc_time_ms=elapsed_ms)
                 self.results_panel.clear_report()
                 self.results_panel.append_report(data['report'])
                 self.last_result = data['result'] # Sonucu sakla
                 
                 # Minimum Cap modunda hesaplanan boru bilgilerini arayuze senkronize et
-                target = getattr(self, "_active_calc_target", self.calc_target.get())
+                target = data.get("target") or getattr(self, "_active_calc_target", self.calc_target.get())
                 if target == TARGET_MIN_DIAMETER and data['result'].get('selected_pipe'):
                     p = data['result']['selected_pipe']
                     
@@ -729,7 +766,7 @@ class GasFlowCalculatorApp:
                 
                 # Tabloyu ve Profili Doldur
                 try:
-                    self.populate_results_table(data['result'])
+                    self.populate_results_table(data['result'], ui_state=data.get("ui_state"))
                 except Exception as tbl_err:
                     self.log_message(f"Sonuc tablosu doldurma hatasi: {tbl_err}", level="ERROR")
                 try:
@@ -738,11 +775,19 @@ class GasFlowCalculatorApp:
                     self.log_message(f"Profil tablosu doldurma hatasi: {prof_err}", level="ERROR")
                 self._update_warning_banner(data['result'])
 
-                # Gömülü Grafikleri Çiz
+                # Gömülü 2D Grafikleri Çiz
                 try:
                     show_graphs(self.charts_container, data['result'], app=self)
                 except Exception as chart_err:
                     self.log_message(f"Grafik cizim hatasi: {chart_err}", level="ERROR")
+
+                # Gömülü 3D Boru Hattı Görünümünü Çiz
+                if hasattr(self, "view3d_container"):
+                    try:
+                        from ui.view_3d import show_3d_pipeline
+                        show_3d_pipeline(self.view3d_container, data['result'], app=self)
+                    except Exception as v3d_err:
+                        self.log_message(f"3D gorunum cizim hatasi: {v3d_err}", level="ERROR")
 
                 self.results_panel.select_tab("summary")
 
@@ -775,14 +820,14 @@ class GasFlowCalculatorApp:
         if warnings:
             self.results_panel.show_warning(" | ".join(warnings))
 
-    def populate_results_table(self, result):
+    def populate_results_table(self, result, ui_state=None):
         self.results_panel.clear_results_table()
         if not result:
             return
 
         target = getattr(self, "_active_calc_target", self.calc_target.get())
-        ui_state = self.get_ui_state()
-        rows = self.controller.get_results_table_data(result, target, ui_state)
+        snapshot = ui_state if ui_state is not None else self.get_ui_state()
+        rows = self.controller.get_results_table_data(result, target, snapshot)
         for param, value, unit, *extra in rows:
             tag = extra[0] if extra else ""
             self.results_panel.add_result_row(param, value, unit, tag)
@@ -811,13 +856,13 @@ class GasFlowCalculatorApp:
 
     # --- Güncelleme İşlevleri ---
     def silent_update_check(self):
-        self.update_service.silent_check()
+        self.update_service.silent_check(async_mode=True)
 
     def check_updates(self):
-        self.update_service.check()
+        self.update_service.check(async_mode=True)
 
     def download_latest_release(self):
-        self.update_service.download_latest()
+        self.update_service.download_latest(async_mode=True)
 
     def open_update_config(self):
         self.update_service.open_config()
