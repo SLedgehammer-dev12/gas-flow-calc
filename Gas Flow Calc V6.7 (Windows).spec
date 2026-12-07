@@ -28,6 +28,8 @@ a = Analysis(
         '_ssl',
         'matplotlib.backends.backend_tkagg',
         'matplotlib.backends._backend_tk',
+        'mpl_toolkits.mplot3d',
+        'ui.view_3d',
         'pyaga8',
         'cryptography',
     ],

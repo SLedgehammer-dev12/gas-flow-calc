@@ -1,5 +1,20 @@
 # Changelog
 
+## 6.8.0
+
+### New Features
+- **Interactive 3D Pipeline View (`ui/view_3d.py`, `ui/panels/results_panel.py`)**: Added a dedicated `3D View` tab powered by Matplotlib 3D (`projection='3d'`) with no extra dependencies. Renders a 3D cylindrical pipe mesh color-mapped by Pressure (bar) or Velocity (m/s), inlet/outlet flanges, flow arrow, Isometric/Side/Top camera presets, interactive toolbar, and Light/Dark/High-Contrast theme support.
+
+### Calculation Engine & Physics
+- **Heat Capacity & EOS (`thermo/utils.py`, `eos/models.py`, `calculations.py`)**: Fixed PR, SRK, Kay's Rule, and GERG-88 `Cp`/`Cv` to weight mass-basis capacities by mass fraction instead of mole fraction; added Gibbs-energy/fugacity root selection in PR/SRK; added damped Newton-Raphson step in DAK; added `Hydrogen` + skipped-component warning in AGA-8; added C7/C8/H2S calorific values in GERG-88.
+- **Two-Phase & Hydraulics (`flow/utils.py`, `calculations.py`)**: Replaced Lockhart-Martinelli clamping with division-free form (`dp_L + C*sqrt(dp_L*dp_V) + dp_V`) to prevent >10x underestimation near dew point; stopped phantom loss accumulation after `MIN_PRESSURE_PA` clamping; verified `velocity_out <= max_vel` after final 20-segment simulation in `calculate_min_diameter`; guarded `fast_calc` inner diameter monotonicity; added `specify_phase` in CoolProp two-phase split and retrograde supercritical envelope classification.
+- **Units & Validation (`calculations.py`, `constants.py`)**: Added explicit unit dispatch (`Sm3/h`, `Sm³/h`, `Nm3/h`, `MMSCFD`, `kg/s`, `kg/h`, `lb/s`, `lb/h`) with `ValueError` on unknown units; wired `validate_inputs` into all calculation entry points; replaced `0.0` standard-density fallback with ideal-gas standard density.
+
+### UI, 2D Schematic, Reporting & Services
+- **2D Schematic & Graphs (`ui/schematic.py`, `ui/graphs.py`)**: Fixed `ΔP %` SI pressure conversion for `Psig`/`Barg`, aligned min-diameter gauge to `velocity_out`, fixed card clipping/overlap at 450px width, repaired 6-digit hex contrast shading, eliminated Matplotlib `Figure` memory leaks, and added `NavigationToolbar2Tk`.
+- **UI, Locale & Themes (`main.py`, `controllers.py`, `state_manager.py`, `theme_manager.py`, `ui/`)**: Fixed Turkish decimal-comma handling across entries/gas panel/controllers, unlocked manual OD/WT fields (`normal` instead of `readonly`), added `Error.TEntry` style, fixed dark/contrast log & button readability, persisted canonical `comp_type`/`flow_type` across language switches, cleared stale results on load/edit, added Treeview scrollbars and gas-list mousewheel scrolling, and bounded log memory (`deque(maxlen=2000)`).
+- **Reporting & Services (`reporting.py`, `services/`)**: Guarded min-diameter error dict (`KeyError` fix), added Advanced Mode sections to text reports, fixed empty CSV export + translated headers, and moved update checks/downloads onto background daemon threads.
+
 ## 6.7.4
 
 ### Calculation Engine & Physics

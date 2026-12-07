@@ -1,7 +1,43 @@
 APP_NAME = "Gas Flow Calc"
-APP_VERSION = "6.7.4"
+APP_VERSION = "6.8.0"
 
 RELEASE_NOTES = {
+    "6.8.0": {
+        "tr": """6.8.0 ile gelen yenilikler ve duzeltmeler:
+
+YENI 3D BORU HATTI GORUNUMU:
+- Sonuc sekmelerine etkilesimli "3D Gorunum" sekmesi eklendi (matplotlib 3D).
+- Boru hatti boyunca Basinc (bar) veya Hiz (m/s) renk skalasi, giris/cikis flanslari, akis yonu oku ve Izometrik/Yandan/Ustten kamera acilari desteklenir.
+
+HESAP MOTORU & FIZIK DOGRULUGU:
+- PR, SRK, Kay's Rule ve GERG-88 modellerinde Cp/Cv kutle kesri agirlikli ortak fonksiyona tasindi.
+- PR/SRK uc reel kok durumunda Gibbs enerjisi (fugasite) tabanli faz koku secimi eklendi.
+- Lockhart-Martinelli iki fazli basinc kaybi bolmesiz forma gecirilerek ciglenme noktasi yakinindaki hata giderildi.
+- Nm3/h, MMSCFD ve bilinmeyen debi/basinc/sicaklik birimleri icin acik donusum ve hata korumasi eklendi.
+- MIN_PRESSURE_PA sinirinda hayalet kayip birikimi durduruldu; min-cap hiz limiti 20-segment sonrasi dogrulanir.
+
+ARAYUZ, 2D SEMA & SERVISLER:
+- 2D semada Psig/Barg DeltaP % birim hatasi, min-cap cikis hizi gostergesi, kirpilma ve yuksek kontrast 3D boru golgelendirmesi duzeltildi.
+- 2D grafiklerde bellek sizintisi giderildi ve yakinlastirma/kaydetme arac cubugu eklendi.
+- Turkce ondalik virgul destegi, manuel OD/WT girisi kilidi, asenkron guncelleme kontrolu ve koyu/kontrast tema log/buton gorunurlugu duzeltildi.""",
+        "en": """New features and fixes introduced in 6.8.0:
+
+NEW 3D PIPELINE VIEW:
+- Added an interactive "3D View" tab to results using Matplotlib 3D (zero extra dependencies).
+- Renders a 3D cylindrical pipe mesh color-mapped by Pressure (bar) or Velocity (m/s) with inlet/outlet flanges, flow arrow, and Isometric/Side/Top camera presets.
+
+CALCULATION ENGINE & PHYSICS:
+- Fixed PR, SRK, Kay's Rule, and GERG-88 Cp/Cv to use mass-fraction weighting via a shared helper.
+- Added Gibbs-energy/fugacity root selection for PR/SRK when three real roots exist.
+- Switched Lockhart-Martinelli two-phase pressure drop to division-free form to prevent underestimation near dew point.
+- Added explicit dispatch for Nm3/h, MMSCFD, and strict ValueError guards on unsupported units.
+- Stopped phantom pressure-drop accumulation after MIN_PRESSURE_PA clamping and verified final 20-segment velocity limit in min-diameter sizing.
+
+UI, 2D SCHEMATIC & SERVICES:
+- Fixed 2D schematic Psig/Barg DeltaP % unit mismatch, min-diameter outlet velocity gauge, clipping, and high-contrast 3D pipe shading.
+- Fixed Matplotlib Figure memory leak in 2D charts and added interactive NavigationToolbar2Tk.
+- Fixed Turkish decimal-comma handling, manual OD/WT unlock, async update checks, dark/contrast theme log & button readability, and Advanced Mode reporting.""",
+    },
     "6.7.4": {
         "tr": """6.7.4 ile gelen duzeltmeler ve iyilestirmeler:
 
