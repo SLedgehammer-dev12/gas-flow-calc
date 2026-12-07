@@ -80,3 +80,30 @@ def calculate_standard_density(MW_mix):
 
 def ideal_gas_sonic_velocity(gamma, Z, T, MW_mix):
     return math.sqrt(gamma * Z * R_J_MOL_K * T / (MW_mix * G_PER_MOL_TO_KG_PER_MOL))
+
+
+def calculate_mixture_cp_cv(T, components_y_mw):
+    """Mass-fraction weighted ideal-gas Cp and Cv (kJ/(kg*K)) for a mixture.
+    components_y_mw: iterable of (gas_id, mole_fraction, mw_g_per_mol).
+    """
+    items = list(components_y_mw)
+    mw_mix = sum(y * mw for _, y, mw in items)
+    if mw_mix <= 0:
+        return 2.0, 1.6
+
+    cp_mix = 0.0
+    cv_mix = 0.0
+    for gas_id, y, mw_i in items:
+        w_i = (y * mw_i) / mw_mix
+        try:
+            cp_i = cp_propssi("CP0MASS", "T", T, "P", STD_PRESSURE_PA, gas_id) / 1000.0
+            cv_i = max(0.1, cp_i - (R_J_MOL_K / mw_i))
+        except Exception:
+            cp_i = 2.0
+            cv_i = 1.6
+        cp_mix += w_i * cp_i
+        cv_mix += w_i * cv_i
+
+    if cv_mix <= 0:
+        cv_mix = 1.0
+    return cp_mix, cv_mix

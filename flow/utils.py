@@ -1,5 +1,5 @@
 import math
-from constants import MIN_PRESSURE_PA, R_J_MOL_K, STD_PRESSURE_PA, STD_TEMP_K
+from constants import MIN_PRESSURE_PA, STD_PRESSURE_PA, STD_TEMP_K
 from thermo.utils import calculate_standard_density
 
 # Phase labels
@@ -25,7 +25,10 @@ WARN_CRYOGENIC_RISK = (
     "Kriyojenik bolgede sivi/kati riski var ({component_text}). "
     "CoolProp PT flash bu bolgede kararsiz olabilir; sonuc yaklasiktir."
 )
-WARN_TWO_PHASE = "Iki fazli bolge tespit edildi. Faz-ozgul basinc kaybi korelasyonu henuz devrede degil."
+WARN_TWO_PHASE = (
+    "Iki fazli bolge tespit edildi. CoolProp ile Lockhart-Martinelli korelasyonu kullanilir; "
+    "diger EOS modellerinde tek fazli yaklasima gecilir."
+)
 WARN_TWO_PHASE_ENVELOPE = (
     "CoolProp PT flash dogrudan cozulmedi; faz zarfi kullanilarak iki fazli bolge tespit edildi."
 )
@@ -114,8 +117,8 @@ def two_phase_segment_loss(
         dL, D_m, area, relative_roughness, K_seg, log_callback,
     )
 
-    dp_liquid = max(liquid_loss["dp_total"], 1e-9)
-    dp_vapor = max(vapor_loss["dp_total"], 1e-9)
+    dp_liquid = max(liquid_loss["dp_total"], 1e-12)
+    dp_vapor = max(vapor_loss["dp_total"], 1e-12)
     X = math.sqrt(dp_liquid / dp_vapor)
 
     ReL = liquid_loss["Re"]
@@ -131,8 +134,9 @@ def two_phase_segment_loss(
     else:
         C = 20
 
-    phi_l_sq = 1.0 + C / max(X, 1e-6) + 1.0 / max(X * X, 1e-6)
-    dp_total = phi_l_sq * dp_liquid
+    # Division-free Lockhart-Martinelli form avoids 1/X^2 clamping underestimation near x->1
+    dp_total = dp_liquid + C * math.sqrt(dp_liquid * dp_vapor) + dp_vapor
+    phi_l_sq = dp_total / dp_liquid
 
     bulk_density = 1.0 / (
         quality_mass / split_props["rho_vapor"]

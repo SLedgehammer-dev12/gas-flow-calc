@@ -1,10 +1,30 @@
 import math
-import CoolProp.CoolProp as CP
-from data import COOLPROP_GASES
-from constants import R_J_MOL_K, STD_PRESSURE_PA, STD_TEMP_K, G_PER_MOL_TO_KG_PER_MOL, BAR_TO_PA
-from thermo.utils import cp_propssi, cp_abstract_state, get_pure_component_props, calculate_standard_density, ideal_gas_sonic_velocity
+from constants import R_J_MOL_K, G_PER_MOL_TO_KG_PER_MOL, BAR_TO_PA
+from thermo.utils import (
+    get_pure_component_props,
+    calculate_standard_density,
+    ideal_gas_sonic_velocity,
+    calculate_mixture_cp_cv,
+)
 from flow.utils import lee_gonzalez_eakin_viscosity
 from eos.solver import solve_cubic
+
+
+def _cubic_ln_phi(Z, A, B, EOS_type):
+    """Dimensionless fugacity coefficient ln(phi) for PR or SRK root selection."""
+    if Z <= B:
+        return float("inf")
+    if EOS_type == "PR":
+        s2 = math.sqrt(2.0)
+        term = (Z + (1.0 + s2) * B) / (Z + (1.0 - s2) * B)
+        if term <= 0:
+            return float("inf")
+        return (Z - 1.0) - math.log(Z - B) - (A / (2.0 * s2 * B)) * math.log(term)
+    # SRK
+    term = 1.0 + B / Z
+    if term <= 0:
+        return float("inf")
+    return (Z - 1.0) - math.log(Z - B) - (A / B) * math.log(term)
 
 
 def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None, normalize_fn=None):
@@ -32,6 +52,7 @@ def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None,
     for i in range(n):
         b_mix += components[i]["y"] * components[i]["b_i"]
         for j in range(n):
+            # shortcut: binary interaction parameters k_ij=0, upgrade when sour/high-CO2 accuracy <0.5% is required
             a_mix += components[i]["y"] * components[j]["y"] * math.sqrt(components[i]["a_i"] * components[j]["a_i"])
 
     A = a_mix * P / (R_J_MOL_K ** 2 * T ** 2)
@@ -45,7 +66,13 @@ def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None,
         a1 = A - B - B ** 2
         a0 = -A * B
     roots = solve_cubic(a2, a1, a0)
-    Z = max(roots)
+    physical_roots = [r for r in roots if r > B]
+    if len(physical_roots) > 1:
+        Z = min(physical_roots, key=lambda r: _cubic_ln_phi(r, A, B, EOS_type))
+    elif physical_roots:
+        Z = physical_roots[0]
+    else:
+        Z = max(roots)
     if Z <= 0:
         raise ValueError(
             f"{EOS_type} modelinde P={P / BAR_TO_PA:.1f} bara, T={T:.1f} K noktasinda gercek kok bulunamadi."
@@ -56,18 +83,9 @@ def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None,
     standard_density = calculate_standard_density(MW_mix)
     viscosity = lee_gonzalez_eakin_viscosity(T, density, MW_mix)
 
-    Cp_mix = 0.0
-    Cv_mix = 0.0
-    for c in components:
-        try:
-            gas_id = COOLPROP_GASES.get(c["gas"], {}).get("id", c["gas"])
-            cp_i = cp_propssi("CP0MASS", "T", T, "P", STD_PRESSURE_PA, gas_id) / 1000.0
-            cv_i = max(0.1, cp_i - (R_J_MOL_K / c["MW"]))
-        except Exception:
-            cp_i = 2.0
-            cv_i = 1.6
-        Cp_mix += c["y"] * cp_i
-        Cv_mix += c["y"] * cv_i
+    Cp_mix, Cv_mix = calculate_mixture_cp_cv(
+        T, ((c["gas"], c["y"], c["MW"]) for c in components)
+    )
 
     gamma = Cp_mix / Cv_mix if Cv_mix > 0 else 1.3
     sonic_velocity = ideal_gas_sonic_velocity(gamma, Z, T, MW_mix)

@@ -1,5 +1,3 @@
-import math
-
 # Physical constants
 R_J_MOL_K = 8.314462618
 STD_PRESSURE_PA = 101325.0
@@ -39,7 +37,7 @@ def convert_pressure_to_pa(value, unit):
         return value * KPA_TO_PA
     elif unit_str in ("pa",):
         return value
-    return value
+    raise ValueError(f"Unsupported pressure unit: {unit}")
 
 
 def convert_temperature_to_k(value, unit):
@@ -50,7 +48,7 @@ def convert_temperature_to_k(value, unit):
         return (value - 32.0) * 5.0 / 9.0 + CELSIUS_TO_KELVIN
     elif unit_str == "K":
         return value
-    return value
+    raise ValueError(f"Unsupported temperature unit: {unit}")
 
 # Friction / convergence defaults
 FRICTION_INIT_GUESS = 0.02

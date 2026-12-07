@@ -20,8 +20,9 @@ class TestUnitConversions:
         p2 = convert_pressure_to_pa(10, "Barg")
         assert p1 == pytest.approx(p2)
 
-    def test_convert_pressure_unknown_unit_passthrough(self):
-        assert convert_pressure_to_pa(500, "XYZ") == 500
+    def test_convert_pressure_unknown_unit_raises(self):
+        with pytest.raises(ValueError):
+            convert_pressure_to_pa(500, "XYZ")
 
     def test_convert_temperature_celsius_to_k(self):
         assert convert_temperature_to_k(25, "°C") == pytest.approx(298.15)
@@ -32,8 +33,9 @@ class TestUnitConversions:
     def test_convert_temperature_kelvin_passthrough(self):
         assert convert_temperature_to_k(300, "K") == 300
 
-    def test_convert_temperature_unknown_unit_passthrough(self):
-        assert convert_temperature_to_k(300, "X") == 300
+    def test_convert_temperature_unknown_unit_raises(self):
+        with pytest.raises(ValueError):
+            convert_temperature_to_k(300, "X")
 
     def test_temperature_below_absolute_zero_converts(self):
         t = convert_temperature_to_k(-300, "°C")
