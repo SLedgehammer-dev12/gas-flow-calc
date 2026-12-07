@@ -1,5 +1,18 @@
 from translations import t
 from theme_colors import resolve_colors
+from format_utils import safe_number
+
+
+def _cleanup_previous_figure(container):
+    prev_fig = getattr(container, "_active_fig", None)
+    if prev_fig is not None:
+        try:
+            prev_fig.clear()
+        except Exception:
+            pass
+        container._active_fig = None
+    for widget in container.winfo_children():
+        widget.destroy()
 
 
 def show_graphs(container, result, app=None):
@@ -11,7 +24,7 @@ def show_graphs(container, result, app=None):
 
     try:
         from matplotlib.figure import Figure
-        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
     except ImportError:
         if app:
             app.log_message("Grafikler: matplotlib kullanilamiyor, grafikler devre disi.", level="WARNING")
@@ -21,12 +34,10 @@ def show_graphs(container, result, app=None):
     if not data or len(data.get('distance', [])) == 0:
         if app:
             app.log_message("Grafikler: Profil verisi bulunamadi, grafik cizilemiyor.", level="WARNING")
-        for widget in container.winfo_children():
-            widget.destroy()
+        _cleanup_previous_figure(container)
         return
 
-    for widget in container.winfo_children():
-        widget.destroy()
+    _cleanup_previous_figure(container)
 
     theme = getattr(app, "current_theme", "light") if app else "light"
     colors = resolve_colors(theme)
@@ -57,9 +68,11 @@ def show_graphs(container, result, app=None):
     fig.patch.set_facecolor(bg_color)
     
     # Profil verileri
-    dist = data['distance']
-    press = [p/1e5 for p in data['pressure']]  # bar
-    vel = data['velocity']  # m/s
+    dist = [safe_number(d, 0.0) or 0.0 for d in data.get('distance', [])]
+    press = [(safe_number(p, 0.0) or 0.0) / 1e5 for p in data.get('pressure', [])]  # bar
+    vel = [safe_number(v, 0.0) or 0.0 for v in data.get('velocity', [])]  # m/s
+    n = min(len(dist), len(press), len(vel))
+    dist, press, vel = dist[:n], press[:n], vel[:n]
 
     # Basınç Grafiği
     ax1.set_facecolor(card_color)
@@ -89,7 +102,15 @@ def show_graphs(container, result, app=None):
         canvas = FigureCanvasTkAgg(fig, master=container)
         canvas.draw()
         canvas.get_tk_widget().pack(fill="both", expand=True)
+        try:
+            toolbar = NavigationToolbar2Tk(canvas, container, pack_toolbar=False)
+            toolbar.update()
+            toolbar.pack(side="bottom", fill="x")
+        except Exception:
+            pass
+        container._active_fig = fig
     except Exception as e:
+        fig.clear()
         if app:
             app.log_message(f"Grafikler: Canvas olusturma hatasi: {e}", level="ERROR")
         return
