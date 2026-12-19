@@ -1,7 +1,39 @@
 APP_NAME = "Gas Flow Calc"
-APP_VERSION = "6.8.1"
+APP_VERSION = "6.8.2"
 
 RELEASE_NOTES = {
+    "6.8.2": {
+        "tr": """6.8.2 ile gelen duzeltmeler ve iyilestirmeler:
+
+HESAP MOTORU, EOS & PERFORMANS:
+- CoolProp cagrilarina COOLPROP_LOCK (RLock) thread guvenligi, _pressure_cache_key() alt-50 kPa cozunurluk ve PR fallback kopya korumasi eklendi.
+- Gaz ivmelenme dongusu 8 sonumlu iterasyon + MIN_PRESSURE_PA siniriyla guncellendi; calculate_max_length() adaptif aralik belirleme (bracketing) ile hizlandirildi.
+- AGA-8 calc_molar_mass() siralamasi / ierr kontrolu, DAK NR yakinsama kosulu ve detect_phase() icinde TR/EN uyumlu warning_code uretimi eklendi.
+
+3D BORU HATTI GORUNUMU & 2D SEMA/GRAFIK:
+- 3D gorunumde hatali OD_mm / sifir uzunluk / negatif vmin korumasi, iki faz gecis halkasi mesafe etiketi ve yandan gorunum ok uclari eklendi.
+- 2D grafiklerde tek nokta isaretcisi ve 2D semada hata durumu, dinamik rozet genisligi ve grid renk tutarliligi saglandi.
+
+ARAYUZ, RAPORLAMA, YERELLESTIRME & GUVENLIK:
+- Bos/gecersiz sayisal girdilerde sessiz varsayilan atamasi kaldirildi; thick_val > 0 ve birim bazli alt sinir guncellemesi eklendi.
+- JSON yüklemede NaN/Infinity reddi, atomik 0o600 oturum kaydi, CSV formul enjeksiyonu korumasi (_csv_safe_cell) ve tam TR/EN ceviriler saglandi.
+- Auth Turkce buyuk harf / lockout_cycles sifirlama, platforma duyarli asset secimi, SHA256SUMS manifest dogrulamasi, mkdtemp indirme klasoru ve en dusuk yetkili CI publish-release isi eklendi.""",
+        "en": """Fixes and improvements introduced in 6.8.2:
+
+CALCULATION ENGINE, EOS & PERFORMANCE:
+- Added COOLPROP_LOCK (RLock) thread safety around CoolProp calls, sub-50 kPa resolution in _pressure_cache_key(), and safe dict copies on PR fallbacks.
+- Upgraded gas acceleration loop to 8 damped iterations near MIN_PRESSURE_PA and added adaptive root bracketing in calculate_max_length().
+- Fixed AGA-8 calc_molar_mass() ordering / ierr checks, DAK NR convergence guard, and emitted localized warning_code across detect_phase().
+
+3D PIPELINE VIEW & 2D SCHEMATIC/GRAPHS:
+- Guarded 3D view against malformed OD_mm, zero-span axes, and negative vmin; added two-phase transition distance annotation and side-view arrow barbs.
+- Added single-point chart markers, schematic error-state rendering, dynamic badge widths, and consistent grid colors.
+
+UI, REPORTING, LOCALIZATION & SECURITY:
+- Rejected blank/non-finite numeric inputs cleanly, enforced thick_val > 0, and synced unit-dependent entry bounds live.
+- Added non-finite JSON rejection, atomic 0o600 session saves, CSV formula injection protection (_csv_safe_cell), and full TR/EN localization.
+- Added Turkish uppercase password support, lockout cycle reset on login, platform-aware release asset selection, SHA256SUMS manifest lookup, mkdtemp download isolation, and least-privilege CI publish-release job.""",
+    },
     "6.8.1": {
         "tr": """6.8.1 ile gelen duzeltmeler ve iyilestirmeler:
 

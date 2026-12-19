@@ -1,6 +1,6 @@
 name: Build and Release (Windows + macOS)
 
-# v6.8.1: calculation engine, 3D/2D viz, UI/theme, and updater security fixes
+# v6.8.2: deep audit fixes across engine, 3D/2D viz, UI, updater security, and least-privilege CI
 
 on:
   release:

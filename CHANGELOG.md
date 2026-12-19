@@ -1,5 +1,24 @@
 # Changelog
 
+## 6.8.2
+
+### Calculation Engine, EOS & Performance
+- **Thread Safety & Caching (`thermo/utils.py`, `calculations.py`)**: Added module-level `COOLPROP_LOCK` (`threading.RLock`), refined `_pressure_cache_key()` resolution below 50 kPa, copied CoolProp PR fallback dicts with two-phase `cpmass`/`cvmass`/`compressibility_factor` fallbacks, and strictly gated `precomputed_phase_code` reuse on matching cache keys.
+- **Hydraulics, EOS & Root Search (`calculations.py`, `eos/models.py`, `pipe/selector.py`)**: Upgraded compressible acceleration to 8 damped iterations near `MIN_PRESSURE_PA`, added adaptive root bracketing in `calculate_max_length()`, fixed AGA-8 `calc_molar_mass()` ordering + `ierr` checks and DAK NR convergence criteria, emitted `warning_code` from `detect_phase()`, added `math.isfinite` pipe selector guards, and removed unused `normalize_fn`.
+
+### 3D Pipeline View & 2D Schematic/Graphs
+- **3D Pipeline View (`ui/view_3d.py`)**: Guarded malformed `OD_mm`, zero-span axial profiles, and negative `vmin`; added two-phase transition ring annotation, X-Z barbs on the flow arrow, explicit `master=container` on `metric_var`, and safe figure-first creation.
+- **2D Graphs & Schematic (`ui/graphs.py`, `ui/schematic.py`)**: Added single-point chart markers and toolbar-first layout; skipped green `L_max` overlay on error results, added `winfo_exists()` guards, dynamic Q/velocity pill sizing, and consistent `grid_color` across themes.
+
+### UI, Reporting, Localization & State
+- **Validation, State & Panels (`ui/widgets.py`, `ui/panels/`, `controllers.py`, `state_manager.py`, `main.py`, `theme_manager.py`, `translations.py`)**: Rejected `NaN`/`Infinity`/overflow/non-integer `int` inputs, stopped silent default substitution on blank/invalid numeric fields, required `thick_val > 0`, guarded `None` `phase_info`/`erosion_velocity`/`empirical` in results table generation, updated `p_in`/`target_p` validation bounds on unit changes, fixed Factor E/T clipping and manual/ASME OD/WT locking, added non-finite JSON rejection, atomic `0o600` session persistence, canonical `"__custom__"` NPS serialization, and scoped left-panel scrolling.
+- **Reporting & Progress (`reporting.py`, `services/report_service.py`, `services/progress.py`)**: Guarded `temperature_k=None`, localized `formula_mode`/`choked_code`/`length_clamped`, checked empty reports before opening save dialogs, added CSV formula-injection neutralization (`_csv_safe_cell`), and cancelled `_anim_after_id` on progress reset.
+
+### Security, Updater, Packaging & CI
+- **Auth & Paths (`auth.py`, `app_paths.py`)**: Supported Turkish uppercase characters (`any(ch.isupper() ...)`), reset `lockout_cycles` on successful auth, synced disk lockout state, rejected empty credentials before sleep, and expanded `_SENSITIVE_MIGRATION_KEYS` for install-dir config migration.
+- **Updater & Service (`updater.py`, `services/update_service.py`)**: Added platform-aware release asset sorting (`.dmg`/`.exe`/`.zip`), `SHA256SUMS_*.txt` lookup (`require_sha256: True`), frozen `.zip` apply block, local `.zip` hash-mismatch deletion guard, cross-host `Authorization` header stripping on redirects, strict URL/repo validation (`\`, userinfo, port 443, `.`/`..`), `mkdtemp` (`0o700`) download isolation, per-install `.token_key` Fernet encryption, and plaintext `ghp_` token migration.
+- **Packaging & CI (`.spec`, `pytest.ini`, `.github/workflows/build-exe.yml`)**: Updated macOS `.spec` to `exclude_binaries=True` + `COLLECT`, Windows SSL DLL globbing, `--cov-fail-under=75` in `pytest.ini`, and least-privilege `contents: read` build jobs with a dedicated `publish-release` job.
+
 ## 6.8.1
 
 ### Calculation Engine, EOS & Performance
