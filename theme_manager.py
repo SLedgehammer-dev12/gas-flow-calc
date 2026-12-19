@@ -208,6 +208,17 @@ class ThemeManager:
                   fieldbackground=[("focus", err_entry_bg)])
 
         style.configure("TCombobox", padding=[4, 3], relief="flat", background=CARD, fieldbackground=CARD, foreground=TXT_DARK)
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", CARD), ("disabled", BG)],
+                  background=[("readonly", CARD)],
+                  foreground=[("readonly", TXT_DARK)],
+                  selectbackground=[("readonly", ACCENT)],
+                  selectforeground=[("readonly", accent_fg)])
+
+        style.configure("TRadiobutton", background=CARD, foreground=TXT_DARK, font=(FONT_FAMILY, 10))
+        style.map("TRadiobutton", background=[("active", ACCENT_LIGHT)])
+        style.configure("TCheckbutton", background=CARD, foreground=TXT_DARK, font=(FONT_FAMILY, 10))
+        style.map("TCheckbutton", background=[("active", ACCENT_LIGHT)])
 
         style.configure("TScrollbar", background=ACCENT_LIGHT, troughcolor=BG, relief="flat")
         style.map("TScrollbar", background=[("active", ACCENT)])
@@ -254,6 +265,50 @@ class ThemeManager:
         if hasattr(self.app, "report_text"):
             try:
                 self.app.report_text.config(bg=card, fg=txt, insertbackground=txt)
+            except Exception:
+                pass
+        if hasattr(self.app, "left_scroll_canvas"):
+            try:
+                self.app.left_scroll_canvas.config(bg=colors["bg"])
+            except Exception:
+                pass
+
+        warn_bg = "#3b2b0a" if self.current_theme == "dark" else ("#332200" if self.current_theme == "contrast" else "#fff8e1")
+        if hasattr(self.app, "warning_card"):
+            try:
+                self.app.warning_card.config(bg=warn_bg, highlightbackground=warn)
+            except Exception:
+                pass
+        if hasattr(self.app, "warning_label"):
+            try:
+                self.app.warning_label.config(bg=warn_bg, fg=warn)
+            except Exception:
+                pass
+
+        accent_light = colors.get("accent_light", card)
+        accent = colors.get("accent", txt)
+        if hasattr(self.app, "summary_card"):
+            try:
+                self.app.summary_card.config(bg=accent_light, highlightbackground=accent)
+            except Exception:
+                pass
+        if hasattr(self.app, "summary_label"):
+            try:
+                self.app.summary_label.config(bg=accent_light, fg=accent)
+            except Exception:
+                pass
+
+        if hasattr(self.app, "_gas_bar_frame"):
+            try:
+                self.app._gas_bar_frame.config(bg=card)
+            except Exception:
+                pass
+        if hasattr(self.app, "_footer_frame"):
+            try:
+                footer_bg = colors.get("accent", "#1a237e")
+                self.app._footer_frame.config(bg=footer_bg)
+                for lbl in getattr(self.app, "_footer_labels", ()):
+                    lbl.config(bg=footer_bg)
             except Exception:
                 pass
 

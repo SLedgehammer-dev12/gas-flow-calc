@@ -8,9 +8,9 @@ class ToolTip(object):
         self.wrap_length = 180   # pixels
         self.widget = widget
         self.text = text
-        self.widget.bind("<Enter>", self.enter)
-        self.widget.bind("<Leave>", self.leave)
-        self.widget.bind("<ButtonPress>", self.leave)
+        self.widget.bind("<Enter>", self.enter, add="+")
+        self.widget.bind("<Leave>", self.leave, add="+")
+        self.widget.bind("<ButtonPress>", self.leave, add="+")
         self.id = None
         self.tw = None
 
@@ -33,6 +33,8 @@ class ToolTip(object):
 
     def showtip(self, event=None):
         try:
+            if not self.widget.winfo_exists():
+                return
             bbox = self.widget.bbox("insert")
             x, y, cx, cy = bbox if bbox else (0, 0, 0, 0)
         except Exception:
@@ -283,27 +285,20 @@ class ValidatedEntry(ttk.Entry):
         self._set_normal_style()
         return True
     
+    def validate_now(self):
+        return self._validate_input()
+
     def _set_error_style(self):
-        normal_bg, normal_fg, err_bg, err_fg = self._resolve_theme_colors()
         try:
             self.configure(style="Error.TEntry")
-        except tk.TclError:
-            pass
-        try:
-            self.config(background=err_bg, foreground=err_fg)
         except tk.TclError:
             pass
         if self.error_callback:
             self.error_callback(self, self.error_message)
     
     def _set_normal_style(self):
-        normal_bg, normal_fg, err_bg, err_fg = self._resolve_theme_colors()
         try:
             self.configure(style="TEntry")
-        except tk.TclError:
-            pass
-        try:
-            self.config(background=normal_bg, foreground=normal_fg)
         except tk.TclError:
             pass
         self._hide_error_tooltip()

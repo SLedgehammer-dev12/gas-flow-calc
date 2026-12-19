@@ -89,12 +89,12 @@ class StateManager:
         try:
             path = filedialog.askopenfilename(filetypes=[("JSON Files", "*.json")])
             if path:
-                if os.path.getsize(path) > 1_048_576:
-                    raise ValueError("Proje dosyasi 1 MB sinirini asiyor.")
+                if os.path.getsize(path) > 10 * 1_048_576:
+                    raise ValueError(t("err_file_too_large"))
                 with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 if not isinstance(data, dict):
-                    raise ValueError("Gecersiz proje dosyasi formati.")
+                    raise ValueError(t("err_invalid_project_format"))
                 self.set_ui_state(data)
                 messagebox.showinfo(t("dialog_success"), t("project_loaded"))
         except Exception as e:
@@ -136,10 +136,29 @@ class StateManager:
     def set_ui_state(self, data):
         if not isinstance(data, dict):
             return
+        if getattr(self.app, "is_calculating", False):
+            self.app._calc_run_id = getattr(self.app, "_calc_run_id", 0) + 1
+            if hasattr(self.app, "reset_progress_button"):
+                try:
+                    self.app.reset_progress_button()
+                except Exception:
+                    self.app.is_calculating = False
+            else:
+                self.app.is_calculating = False
+
+        def _num(key, default=0.0):
+            parsed = ValidationHelper.parse_float(data.get(key, default), default)
+            return default if parsed is None else parsed
+
+        def _int(val, default=0):
+            parsed = ValidationHelper.parse_int(val, default)
+            return default if parsed is None else parsed
+
         for widget in self.app.gas_list_inner.winfo_children():
             widget.destroy()
         self.app.gas_components.clear()
 
+        bind_mw = getattr(getattr(self.app, "gas_panel", None), "_bind_mousewheel", None)
         raw_gases = data.get("gas_components", {})
         if isinstance(raw_gases, dict):
             for gas_id, val in list(raw_gases.items())[:50]:
@@ -152,23 +171,32 @@ class StateManager:
 
                 row_frame = ttk.Frame(self.app.gas_list_inner)
                 row_frame.pack(fill="x", pady=2)
-                ttk.Label(row_frame, text=gas_name, width=25).pack(side="left")
+                lbl = ttk.Label(row_frame, text=gas_name, width=25)
+                lbl.pack(side="left")
 
                 entry = ttk.Entry(row_frame, textvariable=var, width=8)
                 entry.pack(side="left", padx=5)
-                entry.bind("<KeyRelease>", lambda e: self.app.update_gas_total())
                 var.trace_add("write", lambda *args: self.app.update_gas_total())
 
-                ttk.Button(row_frame, text="X", width=3, command=lambda gid=gas_id, w=row_frame: self.app.remove_gas(gid, w)).pack(side="left")
+                btn = ttk.Button(row_frame, text="X", width=3, command=lambda gid=gas_id, w=row_frame: self.app.remove_gas(gid, w))
+                btn.pack(side="left")
+                if callable(bind_mw):
+                    for w in (row_frame, lbl, entry, btn):
+                        bind_mw(w)
 
         self.app.update_gas_total()
 
         self.app.comp_type.set(_localized_comp_type(data.get("comp_type", "mol")))
-        self.app.p_in_var.set(data.get("p_in", 0))
+        self.app.p_in_var.set(_num("p_in", 0))
         self.app.p_unit.set(data.get("p_unit", "Barg"))
-        self.app.t_var.set(data.get("t_val", 25))
+        self.app.t_var.set(_num("t_val", 25))
         self.app.t_unit.set(data.get("t_unit", "°C"))
-        self.app.flow_var.set(data.get("flow_val", 0))
+        if hasattr(self.app, "process_panel") and callable(getattr(self.app.process_panel, "_on_temp_unit_changed", None)):
+            try:
+                self.app.process_panel._on_temp_unit_changed()
+            except Exception:
+                pass
+        self.app.flow_var.set(_num("flow_val", 0))
         self.app.flow_unit.set(data.get("flow_unit", "Sm³/h"))
         self.app.calc_target.set(data.get("calc_target", TARGET_PRESSURE_DROP))
         self.app.thermo_model.set(data.get("thermo_model", "CoolProp (High Accuracy EOS)"))
@@ -183,7 +211,7 @@ class StateManager:
         if hasattr(self.app, "fast_calc_var"):
             self.app.fast_calc_var.set(bool(data.get("fast_calc", True)))
         if "smys_val" in data:
-            self.app.smys_var.set(data["smys_val"])
+            self.app.smys_var.set(_num("smys_val", 0))
         nps_val = data.get("nps_val", "")
         if nps_val:
             self.app.nps_combo.set(nps_val)
@@ -191,25 +219,38 @@ class StateManager:
             schedule_val = data.get("schedule_val", "")
             if schedule_val:
                 self.app.schedule_combo.set(schedule_val)
-        self.app.len_var.set(data.get("len_val", 100))
-        self.app.diam_var.set(data.get("diam_val", 0))
-        self.app.thick_var.set(data.get("thick_val", 0))
-        self.app.target_p_var.set(data.get("target_p_val", 0))
+        else:
+            try:
+                self.app.nps_combo.set("")
+                self.app.schedule_combo.set("")
+                self.app.schedule_combo.config(values=[])
+                if hasattr(self.app, "ent_diam"):
+                    self.app.ent_diam.config(state="normal")
+                if hasattr(self.app, "ent_thick"):
+                    self.app.ent_thick.config(state="normal")
+            except Exception:
+                pass
+        self.app.len_var.set(_num("len_val", 100))
+        self.app.diam_var.set(_num("diam_val", 0))
+        self.app.thick_var.set(_num("thick_val", 0))
+        self.app.target_p_var.set(_num("target_p_val", 0))
         self.app.target_p_unit.set(data.get("target_p_unit", "Barg"))
-        self.app.max_vel_var.set(data.get("max_vel_val", 20))
-        self.app.p_design_var.set(data.get("p_design_val", 0))
+        self.app.max_vel_var.set(_num("max_vel_val", 20))
+        self.app.p_design_var.set(_num("p_design_val", 0))
         self.app.p_design_unit.set(data.get("p_design_unit", "Barg"))
-        self.app.factor_f.set(data.get("factor_f", 0.72))
-        self.app.factor_e.set(data.get("factor_e", 1.0))
-        self.app.factor_t.set(data.get("factor_t", 1.0))
-        self.app.ball_valve_kv.set(data.get("ball_valve_kv", 0))
-        self.app.advanced_mode.set(data.get("advanced_mode", False))
+        self.app.factor_f.set(_num("factor_f", 0.72))
+        self.app.factor_e.set(_num("factor_e", 1.0))
+        self.app.factor_t.set(_num("factor_t", 1.0))
+        self.app.ball_valve_kv.set(_num("ball_valve_kv", 0))
+        self.app.advanced_mode.set(bool(data.get("advanced_mode", False)))
 
+        for var in self.app.fitting_counts.values():
+            var.set(0)
         fit_data = data.get("fitting_counts", {})
         if isinstance(fit_data, dict):
             for name, val in fit_data.items():
                 if name in self.app.fitting_counts:
-                    self.app.fitting_counts[name].set(val)
+                    self.app.fitting_counts[name].set(_int(val, 0))
 
         # Clear stale results from any previous calculation
         self.app.last_result = None
@@ -221,6 +262,18 @@ class StateManager:
                 self.app.results_panel.clear_report()
                 self.app.results_panel.hide_warning()
                 self.app.results_panel.enable_csv_export(False)
+            except Exception:
+                pass
+        if hasattr(self.app, "charts_container"):
+            try:
+                from ui.graphs import clear_graphs
+                clear_graphs(self.app.charts_container)
+            except Exception:
+                pass
+        if hasattr(self.app, "view3d_container"):
+            try:
+                from ui.view_3d import clear_3d_pipeline
+                clear_3d_pipeline(self.app.view3d_container)
             except Exception:
                 pass
         self.app.update_ui_visibility()

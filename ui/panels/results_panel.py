@@ -26,11 +26,14 @@ class ResultsPanel(ttk.Frame):
         self.widgets['summary_card'].pack_forget()
 
         # Uyarı Afişi (Sonik sınır uyarıları vs)
-        self.widgets['warning_card'] = tk.Frame(self, bg="#fff3cd", relief="solid", bd=1, height=35)
-        self.widgets['warning_card'].pack_propagate(False)
+        self.widgets['warning_card'] = tk.Frame(self, bg="#fff3cd", relief="solid", bd=1)
         self.widgets['warning_label'] = tk.Label(self.widgets['warning_card'], text="", font=(self.app.font_family, 9, "bold"),
-                                       bg="#fff3cd", fg="#856404", anchor="center")
-        self.widgets['warning_label'].pack(fill="both", expand=True)
+                                       bg="#fff3cd", fg="#856404", anchor="center", justify="center", wraplength=360)
+        self.widgets['warning_label'].pack(fill="both", expand=True, padx=8, pady=5)
+        self.widgets['warning_card'].bind(
+            "<Configure>",
+            lambda e: self.widgets['warning_label'].config(wraplength=max(180, e.width - 20)),
+        )
 
         # Hesapla & Rapor butonları
         btn_frame = ttk.Frame(self)
@@ -147,6 +150,7 @@ class ResultsPanel(ttk.Frame):
         self.widgets['res_notebook'].add(self.widgets['tab_3d'], text=t("results_view_3d"))
         self.widgets['view3d_container'] = ttk.Frame(self.widgets['tab_3d'])
         self.widgets['view3d_container'].pack(fill="both", expand=True, padx=5, pady=5)
+        ttk.Label(self.widgets['view3d_container'], text=t("view3d_no_data"), style="Hint.TLabel", anchor="center").pack(expand=True)
 
     # ── Results API ──
 

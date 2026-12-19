@@ -61,6 +61,7 @@ class TestProjectIOService:
         app = MagicMock(spec=[])
         svc = ProjectIOService(app)
         svc.set_ui_state({"x": 1})  # no error
+        assert not hasattr(app, "state")
 
     def test_set_ui_state_with_state(self):
         app = MagicMock()
@@ -146,9 +147,12 @@ class TestProgressService:
 
     def test_on_progress_hover_while_calculating(self):
         app = MagicMock()
+        canvas = MagicMock()
+        app.progress_canvas = canvas
         svc = ProgressService(app)
         svc.is_calculating = True
         svc.on_progress_hover(None)  # should do nothing (early return)
+        canvas.config.assert_not_called()
 
     def test_on_progress_leave(self):
         app = MagicMock()
@@ -159,12 +163,16 @@ class TestProgressService:
         svc = ProgressService(app)
         svc.is_calculating = False
         svc.on_progress_leave(None)
+        canvas.delete.assert_called()
 
     def test_on_progress_leave_while_calculating(self):
         app = MagicMock()
+        canvas = MagicMock()
+        app.progress_canvas = canvas
         svc = ProgressService(app)
         svc.is_calculating = True
         svc.on_progress_leave(None)  # early return
+        canvas.delete.assert_not_called()
 
     def test_on_progress_resize(self):
         app = MagicMock()
@@ -175,12 +183,18 @@ class TestProgressService:
         svc = ProgressService(app)
         svc.is_calculating = False
         svc.on_progress_resize(None)
+        canvas.delete.assert_called()
 
     def test_on_progress_resize_while_calculating(self):
         app = MagicMock()
+        canvas = MagicMock()
+        canvas.winfo_width.return_value = 120
+        canvas.winfo_height.return_value = 30
+        app.progress_canvas = canvas
         svc = ProgressService(app)
         svc.is_calculating = True
-        svc.on_progress_resize(None)  # early return
+        svc.on_progress_resize(None)
+        canvas.delete.assert_called()
 
 
 # ── ReportService ─────────────────────────────────────────────────────────────
@@ -237,6 +251,7 @@ class TestReportService:
         from services.report_service import ReportService
         svc = ReportService(app)
         svc.export_profile_to_csv()
+        mock_msgbox.showinfo.assert_not_called()
 
     @patch("services.report_service.csv")
     def test_export_csv_writes_file(self, mock_csv, mock_msgbox, mock_filedialog):
@@ -368,3 +383,14 @@ class TestUpdateService:
         mock_filedialog.asksaveasfilename.return_value = ""
         svc.download_latest()
         svc.updater.download_latest_asset.assert_not_called()
+
+    @patch("services.update_service.prompt_for_admin_password", return_value=False)
+    def test_handle_downloaded_zip_requires_admin_password(self, mock_admin, mock_msgbox, mock_filedialog):
+        from services.update_service import UpdateService
+        svc = UpdateService.__new__(UpdateService)
+        svc.app = MagicMock()
+        mock_msgbox.askyesno.return_value = True
+        with patch.object(svc, "_apply_update") as mock_apply:
+            svc._handle_downloaded("/tmp/update.zip")
+            mock_admin.assert_called_once()
+            mock_apply.assert_not_called()

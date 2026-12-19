@@ -73,12 +73,14 @@ def get_pure_component_props(gas_id):
 
 
 def calculate_standard_density(MW_mix):
+    # shortcut: ideal-gas Z_std=1.0 at 15C/101325 Pa; upgrade with EOS Z_std when custody-transfer STP accuracy <0.5% is required
     return (STD_PRESSURE_PA * MW_mix * G_PER_MOL_TO_KG_PER_MOL) / (
         1.0 * R_J_MOL_K * STD_TEMP_K
     )
 
 
 def ideal_gas_sonic_velocity(gamma, Z, T, MW_mix):
+    # shortcut: ideal-gas c=sqrt(gamma*Z*R*T/MW) approximation; invalid for dense liquids where speed of sound is >10x higher
     return math.sqrt(gamma * Z * R_J_MOL_K * T / (MW_mix * G_PER_MOL_TO_KG_PER_MOL))
 
 

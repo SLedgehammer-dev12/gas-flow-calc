@@ -136,12 +136,14 @@ class TestAuditFixesCalculationEngine:
         )
         assert info["formula_mode"] != "two_phase"
 
-    def test_mass_to_mole_fraction_ignores_non_positive_and_guards_zero(self):
-        """Finding #20: Negative mass entries must not corrupt normalization; zero sum raises ValueError."""
+    def test_mass_to_mole_fraction_ignores_zero_and_rejects_negative(self):
+        """Finding #20: Negative mass entries raise ValueError; zero sum raises ValueError."""
         calc = GasFlowCalculator()
-        fracs = calc.mass_to_mole_fraction({"Methane": 50.0, "Ethane": 50.0, "Propane": -10.0})
+        fracs = calc.mass_to_mole_fraction({"Methane": 50.0, "Ethane": 50.0, "Propane": 0.0})
         assert sum(fracs.values()) == pytest.approx(1.0, rel=1e-6)
         assert "Propane" not in fracs
+        with pytest.raises(ValueError):
+            calc.mass_to_mole_fraction({"Methane": 50.0, "Propane": -10.0})
         with pytest.raises(ValueError):
             calc.mass_to_mole_fraction({"Methane": 0.0})
 

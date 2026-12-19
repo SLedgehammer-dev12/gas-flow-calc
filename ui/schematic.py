@@ -14,6 +14,8 @@ class SchematicDrawer:
     def __init__(self, main_app):
         self.app = main_app
         self.font_family = getattr(main_app, "font_family", "Segoe UI")
+        self._resize_after_id = None
+        self._last_size = None
 
     def get_float_value(self, variable, default=0.0):
         try:
@@ -149,6 +151,23 @@ class SchematicDrawer:
     # ──────────────────────────────────────────────
     def draw_schematic(self, event=None):
         """Hesaplama hedefine ve duruma göre interaktif sistem şeması çizer."""
+        canvas = self.app.schematic_canvas
+        if event is not None:
+            size = (getattr(event, "width", None), getattr(event, "height", None))
+            if size == self._last_size:
+                return
+            self._last_size = size
+            if self._resize_after_id and hasattr(canvas, "after_cancel"):
+                try:
+                    canvas.after_cancel(self._resize_after_id)
+                except Exception:
+                    pass
+            if hasattr(canvas, "after"):
+                self._resize_after_id = canvas.after(45, self._render_schematic_now)
+                return
+        self._render_schematic_now()
+
+    def _render_schematic_now(self):
         canvas = self.app.schematic_canvas
         canvas.delete("all")
 
@@ -299,24 +318,25 @@ class SchematicDrawer:
                             value=f"{t_val:.1f}",
                             unit=self.app.t_unit.get(),
                             color=C['known'], bg=card_bg['known'], width=card_w)
+            q_txt = f"{q_val:.2f}" if abs(q_val) < 100 else f"{q_val:.0f}"
             self._info_card(canvas, card_x, mid_y + 58,
                             title="Q",
-                            value=f"{q_val:.0f}",
+                            value=q_txt,
                             unit=self.app.flow_unit.get(),
                             color=C['known'], bg=card_bg['known'], width=card_w)
         except Exception:
             pass
 
-        # ========== FITTING BADGE ==========
+        # ========== FITTING BADGE (Boru üstünde, metinle çakışmaz) ==========
         try:
             total_fit = sum(self.get_int_value(v, 0) for v in self.app.fitting_counts.values())
             if total_fit > 0:
-                fx = pipe_x1 + (pipe_x2 - pipe_x1) * 0.15
-                self._rounded_rect(canvas, fx-28, mid_y-18, fx+28, mid_y+18, r=6,
+                fx = pipe_x1 + (pipe_x2 - pipe_x1) * 0.22
+                fy = mid_y - pipe_half - 24
+                self._rounded_rect(canvas, fx - 32, fy - 14, fx + 32, fy + 14, r=6,
                                    fill=card_bg['warning'], outline=C['warning'], width=2)
-                canvas.create_text(fx, mid_y - 6,  text="⚙", font=(self.font_family, 10, "bold"), fill=C['warning'])
-                canvas.create_text(fx, mid_y + 8,  text=f"×{total_fit}", font=(self.font_family, 8, "bold"), fill=C['warning'])
-                canvas.create_text(fx, mid_y - 32, text=t("schematic_fitting"), font=(self.font_family, 7), fill=C['warning'])
+                canvas.create_text(fx, fy, text=f"⚙ ×{total_fit}", font=(self.font_family, 8, "bold"), fill=C['warning'])
+                canvas.create_text(fx, fy - 22, text=t("schematic_fitting"), font=(self.font_family, 7), fill=C['warning'])
         except Exception:
             pass
 
@@ -375,25 +395,26 @@ class SchematicDrawer:
             if bar_x2 > bar_x1 + 10:
                 self._gradient_bar(canvas, bar_x1, bar_y1, bar_x2, bar_y2, dp_pct,
                                    "#43a047", "#d32f2f")
-            canvas.create_text((bar_x1+bar_x2)/2, mid_y + 44,
-                               text=f"ΔP = {delta_p:.3f} bar ({dp_pct*100:.1f}%)",
-                               font=(self.font_family, 8), fill=C['warning'])
+            canvas.create_text((bar_x1+bar_x2)/2, mid_y + 48,
+                               text=f"ΔP = {delta_p:.3f} bar\n({dp_pct*100:.1f}%)",
+                               font=(self.font_family, 8), fill=C['warning'], justify="center")
 
             # Hız badge
             v_col = C['warning'] if v_out > 20 else C['result']
-            self._rounded_rect(canvas, (x1+x2)/2 - 80, mid_y + 48, (x1+x2)/2 + 80, mid_y + 70,
+            self._rounded_rect(canvas, (x1+x2)/2 - 80, mid_y + 62, (x1+x2)/2 + 80, mid_y + 84,
                                 r=6, fill=card_bg['neutral'], outline=v_col, width=1)
-            canvas.create_text((x1+x2)/2, mid_y + 59,
+            canvas.create_text((x1+x2)/2, mid_y + 73,
                                text=f"💨  v_in {v_in:.1f} m/s  →  v_out {v_out:.1f} m/s",
                                font=(self.font_family, 8, "bold"), fill=v_col)
 
             self._draw_detail_bar(canvas, w, h, C, result, grid_color=card_bg['neutral'])
         else:
             # Bilinmeyen P_out
-            cx = x2 + (w-x2)//2
+            out_w = min(110, max(84, w - x2 - 8))
+            cx = min(w - out_w // 2 - 4, x2 + (w - x2) // 2)
             self._info_card(canvas, cx, mid_y - 50,
                             title="P_out", value="?", unit="",
-                            color=C['unknown'], bg=card_bg['error'], width=110)
+                            color=C['unknown'], bg=card_bg['error'], width=out_w)
 
     def _draw_max_length_schematic(self, canvas, w, h, mid_y, x1, x2, ph, C, result, card_bg):
         # Boru üstü: Çap etiketi
@@ -454,10 +475,10 @@ class SchematicDrawer:
             # Sağ panel: OD / ID / ağırlık
             out_w = min(110, max(84, w - x2 - 8))
             cx = min(w - out_w // 2 - 4, x2 + (w - x2) // 2)
-            self._info_card(canvas, cx, mid_y - 75,
+            self._info_card(canvas, cx, mid_y - 78,
                             title="OD", value=f"{pipe['OD_mm']:.1f}", unit="mm",
                             color=C['result'], bg=card_bg['result'], width=out_w)
-            self._info_card(canvas, cx, mid_y - 32,
+            self._info_card(canvas, cx, mid_y - 38,
                             title="ID", value=f"{pipe['D_inner_mm']:.1f}", unit="mm",
                             color=C['result'], bg=card_bg['result'], width=out_w)
             if 'weight_per_m' in pipe:
@@ -465,21 +486,21 @@ class SchematicDrawer:
                                 title=t("schematic_weight"), value=f"{pipe['weight_per_m']:.2f}", unit="kg/m",
                                 color=C['text'], bg=card_bg['neutral'], width=out_w)
 
-            # Durum badge (çıkış hızına göre kontrol — hesap motoruyla uyumlu)
+            # Durum badge (uzunluk okunun altında, çakışmayı önler)
             vel_out = result.get('velocity_out', result.get('velocity_in', 0))
             vel_lim = result.get('max_vel', 20)
             v_pct   = min(1.0, vel_out / max(vel_lim, 0.001))
             v_col   = C['warning'] if v_pct > 0.9 else C['result']
 
-            self._rounded_rect(canvas, (x1+x2)/2 - 90, mid_y + 38, (x1+x2)/2 + 90, mid_y + 60,
+            self._rounded_rect(canvas, (x1+x2)/2 - 90, mid_y + 64, (x1+x2)/2 + 90, mid_y + 86,
                                 r=6, fill=card_bg['neutral'], outline=v_col, width=1)
-            canvas.create_text((x1+x2)/2, mid_y + 49,
+            canvas.create_text((x1+x2)/2, mid_y + 75,
                                text=f"💨 {vel_out:.1f} m/s  /  {vel_lim:.0f} m/s {t('schematic_limit')}  ({v_pct*100:.0f}%)",
                                font=(self.font_family, 8, "bold"), fill=v_col)
 
             # Hız doluluk çubuğu
             bx1, bx2 = (x1+x2)/2 - 90, (x1+x2)/2 + 90
-            self._gradient_bar(canvas, bx1, mid_y + 62, bx2, mid_y + 72, v_pct,
+            self._gradient_bar(canvas, bx1, mid_y + 88, bx2, mid_y + 98, v_pct,
                                "#43a047", "#d32f2f")
 
             self._draw_detail_bar(canvas, w, h, C, result, include_pipe=True, pipe=pipe, grid_color=grid_color)
@@ -494,9 +515,6 @@ class SchematicDrawer:
     def _draw_detail_bar(self, canvas, w, h, C, result, include_pipe=False, pipe=None, grid_color="#e0e0e0"):
         """Alt kısımdaki teknik detay şeridini çizer."""
         dy = h - 30
-        # Separator
-        canvas.create_line(10, dy - 22, w - 10, dy - 22, fill=grid_color, width=1)
-
         items = []
 
         Re = result.get('Re', 0)
@@ -527,7 +545,19 @@ class SchematicDrawer:
         n = len(items)
         if n == 0:
             return
-        for i, (txt, col) in enumerate(items):
-            cx = w * (i + 0.5) / n
-            canvas.create_text(cx, dy, text=txt, font=(self.font_family, 8), fill=col, anchor="center")
+        if w < 620 and n > 3:
+            split = (n + 1) // 2
+            rows = [items[:split], items[split:]]
+            canvas.create_line(10, dy - 30, w - 10, dy - 30, fill=grid_color, width=1)
+            for row_idx, row_items in enumerate(rows):
+                ry = dy - 14 + row_idx * 16
+                rn = len(row_items)
+                for i, (txt, col) in enumerate(row_items):
+                    cx = w * (i + 0.5) / rn
+                    canvas.create_text(cx, ry, text=txt, font=(self.font_family, 8), fill=col, anchor="center")
+        else:
+            canvas.create_line(10, dy - 22, w - 10, dy - 22, fill=grid_color, width=1)
+            for i, (txt, col) in enumerate(items):
+                cx = w * (i + 0.5) / n
+                canvas.create_text(cx, dy, text=txt, font=(self.font_family, 8), fill=col, anchor="center")
 

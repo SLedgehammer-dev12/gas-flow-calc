@@ -107,7 +107,9 @@ class GasFlowController:
             if diam_val <= 0: errors.append(t("val_diameter_positive", "Boru çapı pozitif olmalıdır."))
             if thick_val >= diam_val / 2: errors.append(t("val_thickness_range", "Et kalınlığı yarıçaptan küçük olmalıdır."))
         elif target == TARGET_MAX_LENGTH:
-            if target_p_val <= 0 or abs_pa_target <= 0:
+            raw_target_p = ui_state.get("target_p_val")
+            target_p_missing = raw_target_p is None or str(raw_target_p).strip() == ""
+            if target_p_missing or abs_pa_target <= 0:
                 errors.append(t("val_target_pressure_positive", "Hedef çıkış basıncı pozitif olmalıdır."))
             elif P_in > 0 and abs_pa_target >= P_in:
                 errors.append(t("val_target_pressure_below_inlet", "Hedef çıkış basıncı giriş basıncından küçük olmalıdır."))
@@ -139,19 +141,25 @@ class GasFlowController:
         abs_pa_design = convert_pressure_to_pa(p_design_val, p_design_unit)
         P_design_gauge = max(0, abs_pa_design - 101325)
         
-        # Fittings K (including ball_valve_kv when provided)
-        total_k = 0.0
+        # Fittings K (separate base_k and ball_valve_count so min-diameter re-evaluates Kv dynamically)
+        base_k = 0.0
+        ball_valve_count = 0
         ball_valve_kv = self._parse_float(ui_state.get("ball_valve_kv", 0))
         fitting_counts = ui_state.get("fitting_counts", {})
         for name, count_val in fitting_counts.items():
             count = self._parse_int(count_val)
             if count > 0 and name in FITTING_K_FACTORS:
-                if name == "Küresel Vana (Tam Açık)" and ball_valve_kv > 0 and D_inner > 0:
-                    k_factor = 1.5989e-3 * (D_inner ** 4) / (ball_valve_kv ** 2)
+                if name == "Küresel Vana (Tam Açık)" and ball_valve_kv > 0:
+                    ball_valve_count += count
                 else:
-                    k_factor = FITTING_K_FACTORS[name]
-                total_k += k_factor * count
-                
+                    base_k += FITTING_K_FACTORS[name] * count
+        total_k = base_k
+        if ball_valve_count > 0:
+            if ball_valve_kv > 0 and D_inner > 0:
+                total_k += ball_valve_count * 1.5989e-3 * (D_inner ** 4) / (ball_valve_kv ** 2)
+            else:
+                total_k += ball_valve_count * FITTING_K_FACTORS["Küresel Vana (Tam Açık)"]
+
         material = ui_state.get("material", "API 5L Grade B")
 
         return {
@@ -160,6 +168,9 @@ class GasFlowController:
             "flow_rate": flow_val, "flow_unit": ui_state.get("flow_unit"),
             "D_inner": D_inner, "L": len_val,
             "roughness": PIPE_ROUGHNESS.get(material, 4.57e-5),
+            "base_k": base_k,
+            "ball_valve_count": ball_valve_count,
+            "ball_valve_kv": ball_valve_kv,
             "total_k": total_k,
             "flow_property": flow_type,
             "flow_mode": flow_mode,
@@ -213,9 +224,18 @@ class GasFlowController:
                 rows.append((t("label_outlet_velocity", "Çıkış Hızı"), safe_format(result['velocity_out'], ".2f"), "m/s"))
                 rows.append((t("label_limit_velocity", "Limit Hız"), safe_format(result['max_vel'], ".2f"), "m/s"))
 
-                vel_status_lower = str(result.get('velocity_status', '')).casefold()
-                status_tag = "success" if any(ok in vel_status_lower for ok in ("uygun", "suitable", "ok")) else "warning"
-                rows.append((t("label_status", "Durum"), result['velocity_status'], "", status_tag))
+                status_code = result.get('velocity_status_code')
+                if status_code == "ok":
+                    vel_status_text = t("vel_status_ok", result.get('velocity_status', 'Uygun'))
+                    status_tag = "success"
+                elif status_code == "exceeded":
+                    vel_status_text = t("vel_status_exceeded", result.get('velocity_status', 'Hız Limiti Aşıldı'))
+                    status_tag = "warning"
+                else:
+                    vel_status_text = result.get('velocity_status', '')
+                    vel_status_lower = str(vel_status_text).casefold()
+                    status_tag = "success" if any(ok in vel_status_lower for ok in ("uygun", "suitable", "ok")) else "warning"
+                rows.append((t("label_status", "Durum"), vel_status_text, "", status_tag))
 
                 if 'alternatives' in result and result['alternatives']:
                     rows.append(("", "", ""))
@@ -223,13 +243,18 @@ class GasFlowController:
                     rows.append((f"--- {title} ---", "", "", "warning"))
                     for key, alt in result['alternatives'].items():
                         p_alt = alt['pipe']
-                        rows.append((f"[★] {safe_text(alt['note'])}", f"{safe_text(p_alt['nominal'])}\" Sch {safe_text(p_alt['schedule'])}", ""))
+                        note_key = alt.get('note_key')
+                        alt_note = t(note_key, alt.get('note', '')) if note_key else safe_text(alt.get('note', ''))
+                        rows.append((f"[★] {alt_note}", f"{safe_text(p_alt['nominal'])}\" Sch {safe_text(p_alt['schedule'])}", ""))
                         if 'weight_per_m' in p_alt:
                             rows.append((f"   ↳ {t('unit_weight', 'Birim Ağırlık')}", safe_format(p_alt['weight_per_m'], ".2f"), "kg/m"))
                         if 'result' in alt and 'velocity_out' in alt['result']:
                             rows.append((f"   ↳ {t('label_outlet_velocity', 'Çıkış Hızı')}", safe_format(alt['result']['velocity_out'], ".2f"), "m/s"))
             else:
                 rows.append((t("label_status", "Durum"), t("label_no_pipe_found", "Uygun Boru Yok"), "", "error"))
+
+        if result.get("pressure_clamped"):
+            rows.append((t("label_warning", "Uyarı"), t("warning_pressure_clamped"), "", "warning"))
 
         if 'm_dot' in result:
              rows.append((t("label_mass_flow", "Kütlesel Debi"), safe_format(result['m_dot'], ".4f"), "kg/s"))
@@ -241,7 +266,16 @@ class GasFlowController:
                 'warning': 'warning',
                 'critical': 'error',
             }.get(phase_info.get('warning_level', 'ok'), '')
-            rows.append((t("label_fluid_phase", "Akışkan Fazı"), safe_text(phase_info.get('phase_label_tr', '-')), "", tag))
+            phase_key_map = {
+                "gas": "phase_label_gas",
+                "liquid": "phase_label_liquid",
+                "two_phase": "phase_label_twophase",
+                "supercritical": "phase_label_supercritical",
+                "unknown": "phase_label_unknown",
+            }
+            phase_key = phase_key_map.get(phase_info.get("phase"))
+            phase_label = t(phase_key, phase_info.get('phase_label_tr', '-')) if phase_key else safe_text(phase_info.get('phase_label_tr', '-'))
+            rows.append((t("label_fluid_phase", "Akışkan Fazı"), phase_label, "", tag))
             vapor_quality = phase_info.get('vapor_quality')
             if vapor_quality is not None:
                 rows.append((t("label_vapor_quality", "Buhar Kalitesi (Q)"), safe_format(vapor_quality, ".3f"), "[-]"))

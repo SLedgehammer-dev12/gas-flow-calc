@@ -120,15 +120,16 @@ class TestThemeValidation(unittest.TestCase):
         # Temayı light yapalım
         self.app.change_theme("light")
         
-        # 1. Geçerli değer: renkler normal olmalı
+        # 1. Geçerli değer: stil normal olmalı
         entry._validate_input()
         self.assertTrue(entry.is_valid)
-        self.assertEqual(str(entry.cget("background")), "white")
+        self.assertIn(str(entry.cget("style")), ("", "TEntry"))
         
         # 2. Minimum değer altı geçersiz değer
         val_var.set(0.5)
         entry._validate_input()
         self.assertFalse(entry.is_valid)
+        self.assertEqual(str(entry.cget("style")), "Error.TEntry")
         self.assertEqual(entry.error_message, f"{t('val_min_value')}: 1.0")
         
         # 3. Maksimum değer üstü geçersiz değer

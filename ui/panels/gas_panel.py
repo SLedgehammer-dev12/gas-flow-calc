@@ -75,13 +75,11 @@ class GasPanel(ttk.LabelFrame):
         self.widgets['gas_list_canvas'].pack(side="left", fill="x", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        def _on_mousewheel(event):
-            delta = -1 * (event.delta // 120) if abs(event.delta) >= 120 else (-1 if event.delta > 0 else 1)
-            self.widgets['gas_list_canvas'].yview_scroll(delta, "units")
-
-        self.widgets['gas_list_canvas'].bind("<MouseWheel>", _on_mousewheel)
-        self.widgets['gas_list_canvas'].bind("<Button-4>", lambda e: self.widgets['gas_list_canvas'].yview_scroll(-1, "units"))
-        self.widgets['gas_list_canvas'].bind("<Button-5>", lambda e: self.widgets['gas_list_canvas'].yview_scroll(1, "units"))
+        self._on_mousewheel = lambda event: self.widgets['gas_list_canvas'].yview_scroll(
+            -1 * (event.delta // 120) if abs(event.delta) >= 120 else (-1 if event.delta > 0 else 1), "units"
+        )
+        self._bind_mousewheel(self.widgets['gas_list_canvas'])
+        self._bind_mousewheel(self.widgets['gas_list_inner'])
 
         # ── Alt Bar: Bileşim Türü + Yüzde Progress Bar ───────
         bottom = ttk.Frame(self)
@@ -120,6 +118,11 @@ class GasPanel(ttk.LabelFrame):
         self.widgets['gas_total_bar'].place(x=0, y=0, relheight=1.0, width=0)
         self.widgets['_gas_bar_frame'] = bar_frame
 
+    def _bind_mousewheel(self, widget):
+        widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
+        widget.bind("<Button-4>", lambda e: self.widgets['gas_list_canvas'].yview_scroll(-1, "units"), add="+")
+        widget.bind("<Button-5>", lambda e: self.widgets['gas_list_canvas'].yview_scroll(1, "units"), add="+")
+
     # ── Gas Panel Methods ──
 
     def filter_gas_list(self, *args):
@@ -144,14 +147,18 @@ class GasPanel(ttk.LabelFrame):
 
         row_frame = ttk.Frame(self.app.gas_list_inner)
         row_frame.pack(fill="x", pady=2)
-        ttk.Label(row_frame, text=gas_name, width=25).pack(side="left")
+        lbl = ttk.Label(row_frame, text=gas_name, width=25)
+        lbl.pack(side="left")
 
         entry = ttk.Entry(row_frame, textvariable=var, width=8)
         entry.pack(side="left", padx=5)
 
         var.trace_add("write", lambda *args: self.update_gas_total())
 
-        ttk.Button(row_frame, text="X", width=3, command=lambda: self.remove_gas(gas_id, row_frame)).pack(side="left")
+        btn = ttk.Button(row_frame, text="X", width=3, command=lambda: self.remove_gas(gas_id, row_frame))
+        btn.pack(side="left")
+        for w in (row_frame, lbl, entry, btn):
+            self._bind_mousewheel(w)
 
         self.update_gas_total()
 
@@ -189,18 +196,22 @@ class GasPanel(ttk.LabelFrame):
         except Exception:
             pass
 
+        colors = getattr(self.app, "_colors", None) or {}
+        succ_fg = colors.get("success", "#2e7d32")
+        warn_fg = colors.get("warn", "#e65100")
+        idle_fg = colors.get("txt_light", "#666666")
         tolerance = 0.01
         if abs(total - 100.0) <= tolerance:
-            self.app.gas_total_label.config(fg="#2e7d32")
-            self.app.gas_status_label.config(text="\u2713", fg="#2e7d32")
+            self.app.gas_total_label.config(fg=succ_fg)
+            self.app.gas_status_label.config(text="\u2713", fg=succ_fg)
         elif total == 0:
-            self.app.gas_total_label.config(fg="#666")
-            self.app.gas_status_label.config(text="", fg="#666")
+            self.app.gas_total_label.config(fg=idle_fg)
+            self.app.gas_status_label.config(text="", fg=idle_fg)
         else:
             diff = total - 100.0
             sign = "+" if diff > 0 else ""
-            self.app.gas_total_label.config(fg="#e65100")
-            self.app.gas_status_label.config(text=f"({sign}{diff:.2f}%)", fg="#e65100")
+            self.app.gas_total_label.config(fg=warn_fg)
+            self.app.gas_status_label.config(text=f"({sign}{diff:.2f}%)", fg=warn_fg)
 
     def check_gas_composition(self):
         from tkinter import messagebox
@@ -257,12 +268,15 @@ class GasPanel(ttk.LabelFrame):
 
             row_frame = ttk.Frame(self.app.gas_list_inner)
             row_frame.pack(fill="x", pady=2)
-            ttk.Label(row_frame, text=gas_name, width=25).pack(side="left")
+            lbl = ttk.Label(row_frame, text=gas_name, width=25)
+            lbl.pack(side="left")
 
             entry = ttk.Entry(row_frame, textvariable=var, width=8)
             entry.pack(side="left", padx=5)
-            entry.bind("<KeyRelease>", lambda e: self.update_gas_total())
             var.trace_add("write", lambda *args: self.update_gas_total())
+            self._bind_mousewheel(row_frame)
+            self._bind_mousewheel(lbl)
+            self._bind_mousewheel(entry)
 
             ttk.Button(row_frame, text="X", width=3, command=lambda gid=gas_id, w=row_frame: self.remove_gas(gid, w)).pack(side="left")
 

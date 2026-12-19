@@ -52,8 +52,10 @@ class ProgressService:
 
     def _hover_draw(self):
         canvas = self.app.progress_canvas
-        width = canvas.winfo_width() or 400
-        height = canvas.winfo_height() or 50
+        raw_w = canvas.winfo_width()
+        raw_h = canvas.winfo_height()
+        width = raw_w if isinstance(raw_w, (int, float)) and raw_w > 0 else 400
+        height = raw_h if isinstance(raw_h, (int, float)) and raw_h > 0 else 50
         canvas.delete("all")
         canvas.create_rectangle(0, 0, width, height, fill="#2dbe50", outline="")
         canvas.create_text(width/2, height/2, text=t("btn_calculate"),
@@ -62,14 +64,20 @@ class ProgressService:
     def update(self, value, status_text=None):
         self.progress_value = min(100, max(0, value))
         text = status_text or f"{t('calculating_progress')}{int(self.progress_value)}"
-        self.draw_progress_button(text, self.progress_value, idle=False)
-        self.app.progress_canvas.update_idletasks()
+        try:
+            self.draw_progress_button(text, self.progress_value, idle=False)
+            self.app.progress_canvas.update_idletasks()
+        except Exception:
+            pass
 
     def reset(self):
         self.is_calculating = False
         self.progress_value = 0
-        self.draw_progress_button(t("btn_calculate"), 0, idle=True)
-        self.app.progress_canvas.config(cursor="hand2")
+        try:
+            self.draw_progress_button(t("btn_calculate"), 0, idle=True)
+            self.app.progress_canvas.config(cursor="hand2")
+        except Exception:
+            pass
 
     def start_animation(self):
         if not self.is_calculating:
@@ -80,7 +88,10 @@ class ProgressService:
             self.progress_value = min(90, pv + increment)
             self.update(self.progress_value)
         if self.is_calculating and self.progress_value < 90:
-            self.app.root.after(100, self.start_animation)
+            try:
+                self.app.root.after(100, self.start_animation)
+            except Exception:
+                pass
 
     def mark_start(self):
         self._calc_start_time = time.time()

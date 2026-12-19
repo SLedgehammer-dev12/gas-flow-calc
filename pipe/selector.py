@@ -1,4 +1,4 @@
-from data import ASME_B36_10M_DATA, PIPE_MATERIALS
+from data import ASME_B36_10M_DATA
 
 
 def get_sorted_pipes(P_design_pa, SMYS_mpa, F, E, T):
@@ -9,6 +9,7 @@ def get_sorted_pipes(P_design_pa, SMYS_mpa, F, E, T):
     all_pipes = []
     for nominal, data in ASME_B36_10M_DATA.items():
         OD = data["OD_mm"]
+        # shortcut: ASME B31.8 Barlow formula omits corrosion allowance and 12.5% mill tolerance; upgrade when sour/corrosive service spec is added
         t_required = (P_design_pa * (OD / 1000)) / (2 * SMYS * F * E * T) * 1000
         for schedule, t in data["schedules"].items():
             D_inner = OD - 2 * t

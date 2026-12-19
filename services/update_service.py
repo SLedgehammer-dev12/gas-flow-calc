@@ -26,17 +26,6 @@ class UpdateService:
                 pass
         fn()
 
-    def _load_config(self):
-        path = get_config_path()
-        if os.path.exists(path):
-            try:
-                import json
-                with open(path, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-        return {}
-
     def silent_check(self, async_mode=False):
         if async_mode:
             threading.Thread(target=self.silent_check, kwargs={"async_mode": False}, daemon=True).start()
@@ -138,6 +127,8 @@ class UpdateService:
             if asset_path.lower().endswith(".zip"):
                 if messagebox.askyesno(t("dialog_info"),
                     f"{t('update_downloaded')}: {asset_path}\n\n{t('update_apply_ask')}"):
+                    if not prompt_for_admin_password(self.app.root):
+                        return
                     self._apply_update(asset_path)
                 else:
                     messagebox.showinfo(t("dialog_info"), t("update_later"))

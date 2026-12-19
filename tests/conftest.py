@@ -1,3 +1,4 @@
+import functools
 import os
 import sys
 import tempfile
@@ -10,10 +11,12 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "requires_tk: skip test when Tcl/Tk is not available")
 
 
+@functools.lru_cache(maxsize=1)
 def _tk_available():
     try:
         import tkinter
         root = tkinter.Tk()
+        root.withdraw()
         root.destroy()
         return True
     except Exception:

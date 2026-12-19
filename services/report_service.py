@@ -14,9 +14,13 @@ class ReportService:
         )
         if not path:
             return
+        content = self.app.results_panel.get_report()
+        if not content or not str(content).strip():
+            messagebox.showwarning(t("dialog_info"), t("report_empty_warning"))
+            return
         try:
             with open(path, "w", encoding="utf-8") as f:
-                f.write(self.app.results_panel.get_report())
+                f.write(content)
             messagebox.showinfo(t("dialog_success"), t("report_saved"))
         except Exception as e:
             messagebox.showerror(t("dialog_error"), str(e))

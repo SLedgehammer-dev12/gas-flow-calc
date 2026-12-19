@@ -40,6 +40,8 @@ jobs:
           echo "APP_VERSION=$(python -c "from release_metadata import APP_VERSION; print(APP_VERSION)")" >> "$GITHUB_ENV"
 
       - name: Run test suite
+        env:
+          MPLBACKEND: Agg
         run: |
           python -m pytest tests/ -q --tb=short
 
@@ -57,12 +59,14 @@ jobs:
         run: |
           for f in dist/*.exe; do
             if [ -f "$f" ]; then
+              sha256sum "$f" >> SHA256SUMS_WIN.txt
               echo "SHA256_WIN_EXE=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_ENV"
               break
             fi
           done
           ZIP_FILE="Gas_Flow_Calc_V${APP_VERSION}_source.zip"
           if [ -f "$ZIP_FILE" ]; then
+            sha256sum "$ZIP_FILE" >> SHA256SUMS_WIN.txt
             echo "SHA256_WIN_ZIP=$(sha256sum "$ZIP_FILE" | cut -d' ' -f1)" >> "$GITHUB_ENV"
           fi
 
@@ -94,6 +98,9 @@ jobs:
           if [ -f "$ZIP_FILE" ]; then
             gh release upload "$TAG_NAME" "$ZIP_FILE" --clobber
           fi
+          if [ -f "SHA256SUMS_WIN.txt" ]; then
+            gh release upload "$TAG_NAME" "SHA256SUMS_WIN.txt" --clobber
+          fi
 
   build-macos:
     name: Build macOS DMG
@@ -121,6 +128,8 @@ jobs:
           echo "APP_VERSION=$(python -c "from release_metadata import APP_VERSION; print(APP_VERSION)")" >> "$GITHUB_ENV"
 
       - name: Run test suite
+        env:
+          MPLBACKEND: Agg
         run: |
           python -m pytest tests/ -q --tb=short
 
@@ -141,6 +150,7 @@ jobs:
         run: |
           DMG_FILE="Gas_Flow_Calc_V${APP_VERSION}.dmg"
           if [ -f "$DMG_FILE" ]; then
+            shasum -a 256 "$DMG_FILE" > SHA256SUMS_MAC.txt
             echo "SHA256_MAC_DMG=$(shasum -a 256 "$DMG_FILE" | cut -d' ' -f1)" >> "$GITHUB_ENV"
           fi
 
@@ -163,4 +173,7 @@ jobs:
           DMG_FILE="Gas_Flow_Calc_V${APP_VERSION}.dmg"
           if [ -f "$DMG_FILE" ]; then
             gh release upload "$TAG_NAME" "$DMG_FILE" --clobber
+          fi
+          if [ -f "SHA256SUMS_MAC.txt" ]; then
+            gh release upload "$TAG_NAME" "SHA256SUMS_MAC.txt" --clobber
           fi

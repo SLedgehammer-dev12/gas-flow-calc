@@ -92,10 +92,21 @@ class TestGasFlowController(unittest.TestCase):
         self.assertGreater(inputs["P_design"], 0)
 
     def test_prepare_inputs_max_length_missing_target_pressure(self):
-        state = self._base_ui_state(calc_target=TARGET_MAX_LENGTH, target_p_val=0)
-        inputs, errors = self.controller.prepare_inputs(state)
+        state_missing = self._base_ui_state(calc_target=TARGET_MAX_LENGTH, target_p_val=None)
+        inputs, errors = self.controller.prepare_inputs(state_missing)
         self.assertIsNotNone(errors)
         self.assertIsNone(inputs)
+
+        state_zero_abs = self._base_ui_state(calc_target=TARGET_MAX_LENGTH, target_p_val=0, target_p_unit="Bara")
+        inputs2, errors2 = self.controller.prepare_inputs(state_zero_abs)
+        self.assertIsNotNone(errors2)
+        self.assertIsNone(inputs2)
+
+    def test_prepare_inputs_max_length_accepts_zero_barg(self):
+        state = self._base_ui_state(calc_target=TARGET_MAX_LENGTH, target_p_val=0, target_p_unit="Barg")
+        inputs, errors = self.controller.prepare_inputs(state)
+        self.assertIsNone(errors)
+        self.assertAlmostEqual(inputs["P_out_target"], 101325.0, places=2)
 
     def test_prepare_inputs_min_diameter_negative_max_vel(self):
         state = self._base_ui_state(calc_target=TARGET_MIN_DIAMETER, max_vel_val=-1)

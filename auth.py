@@ -470,9 +470,15 @@ def prompt_for_admin_password(parent) -> bool:
 
 
 class PasswordManagementDialog(tk.Toplevel):
-    def __init__(self, parent):
+    def __init__(self, parent, require_password_change: bool | None = None):
         super().__init__(parent)
         self.parent = parent
+        if require_password_change is None:
+            try:
+                require_password_change = bool(_load_auth_config().get(MUST_CHANGE_PASSWORD_KEY))
+            except Exception:
+                require_password_change = False
+        self.require_password_change = bool(require_password_change)
         self.saved = False
 
         self.title(_msg("auth_manage_title", "Kullanici ve Parola Yonetimi", "User & Password Management"))
@@ -556,6 +562,18 @@ class PasswordManagementDialog(tk.Toplevel):
         new_password = self.password_var.get().strip()
         confirm_password = self.password_confirm_var.get().strip()
 
+        if self.require_password_change and not new_password:
+            messagebox.showerror(
+                _msg("dialog_error", "Hata", "Error"),
+                _msg(
+                    "auth_password_change_required",
+                    "Ilk giriste yeni bir sifre belirlemeniz gerekir.",
+                    "You must set a new password on first login.",
+                ),
+                parent=self,
+            )
+            return
+
         if not new_username and not new_password:
             messagebox.showwarning(
                 _msg("dialog_error", "Hata", "Error"),
@@ -626,8 +644,8 @@ class PasswordManagementDialog(tk.Toplevel):
         self.destroy()
 
 
-def show_password_management_dialog(parent) -> bool:
+def show_password_management_dialog(parent, require_password_change: bool | None = None) -> bool:
     """Open password management dialog (requires prior admin verification)."""
-    dialog = PasswordManagementDialog(parent)
+    dialog = PasswordManagementDialog(parent, require_password_change=require_password_change)
     dialog.wait_window()
     return dialog.saved

@@ -7,6 +7,7 @@ from controllers import GasFlowController
 from reporting import format_min_diameter_report, format_pressure_drop_report
 from services.report_service import ReportService
 from target_utils import TARGET_PRESSURE_DROP, TARGET_MAX_LENGTH, TARGET_MIN_DIAMETER
+from tests.conftest import requires_tk
 from ui.schematic import SchematicDrawer
 from ui.view_3d import build_3d_pipeline_figure, show_3d_pipeline
 
@@ -191,6 +192,7 @@ class TestAuditFixesSchematicAnd3D:
                 assert ax.name == "3d"
                 fig.clear()
 
+    @requires_tk
     def test_3d_pipeline_widget_renders_in_tk_container(self):
         """New 3D View: show_3d_pipeline embeds 3D canvas + controls in Tk container and cleans up."""
         try:

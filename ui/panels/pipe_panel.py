@@ -58,13 +58,15 @@ class PipePanel(ttk.LabelFrame):
         self.widgets['ent_len'].grid(row=0, column=5)
 
         # Row 1: NPS + Schedule + OD + WT
-        nps_keys = list(ASME_B36_10M_DATA.keys())
-        ttk.Label(geo_frame, text=t("nps")).grid(row=1, column=0, sticky="w", pady=5)
+        nps_keys = [t("pipe_custom_nps")] + list(ASME_B36_10M_DATA.keys())
+        self.widgets['lbl_nps'] = ttk.Label(geo_frame, text=t("nps"))
+        self.widgets['lbl_nps'].grid(row=1, column=0, sticky="w", pady=5)
         self.widgets['nps_combo'] = ttk.Combobox(geo_frame, values=nps_keys, width=10, state="readonly")
         self.widgets['nps_combo'].grid(row=1, column=1, padx=5, sticky="w")
         self.widgets['nps_combo'].bind("<<ComboboxSelected>>", self._on_nps_changed)
 
-        ttk.Label(geo_frame, text=t("schedule")).grid(row=1, column=2, padx=(15, 5))
+        self.widgets['lbl_schedule'] = ttk.Label(geo_frame, text=t("schedule"))
+        self.widgets['lbl_schedule'].grid(row=1, column=2, padx=(15, 5))
         self.widgets['schedule_combo'] = ttk.Combobox(geo_frame, values=[], width=12, state="readonly")
         self.widgets['schedule_combo'].grid(row=1, column=3)
         self.widgets['schedule_combo'].bind("<<ComboboxSelected>>", self._on_schedule_changed)
@@ -105,9 +107,9 @@ class PipePanel(ttk.LabelFrame):
             textvariable=self.widgets['target_p_var'],
             width=10,
             validation_type="float",
-            min_value=0.0001,
-            allow_zero=False,
-            allow_negative=False
+            min_value=-1.0,
+            allow_zero=True,
+            allow_negative=True
         )
         self.widgets['target_p_unit'] = ttk.Combobox(geo_frame, values=["Barg", "Bara", "Psig", "Psia"], width=8, state="readonly")
         self.widgets['target_p_unit'].set("Barg")
@@ -243,6 +245,12 @@ class PipePanel(ttk.LabelFrame):
     def _on_nps_changed(self, event=None):
         from data import ASME_B36_10M_DATA
         nps = self.app.nps_combo.get()
+        if nps == t("pipe_custom_nps"):
+            self.app.schedule_combo.config(values=[])
+            self.app.schedule_combo.set("")
+            self.app.ent_diam.config(state="normal")
+            self.app.ent_thick.config(state="normal")
+            return
         if nps in ASME_B36_10M_DATA:
             data = ASME_B36_10M_DATA[nps]
             schedules = list(data["schedules"].keys())
@@ -328,10 +336,14 @@ class PipePanel(ttk.LabelFrame):
 
     def show_nps_schedule(self, show=True):
         if show:
+            self.widgets['lbl_nps'].grid()
             self.widgets['nps_combo'].grid()
+            self.widgets['lbl_schedule'].grid()
             self.widgets['schedule_combo'].grid()
         else:
+            self.widgets['lbl_nps'].grid_remove()
             self.widgets['nps_combo'].grid_remove()
+            self.widgets['lbl_schedule'].grid_remove()
             self.widgets['schedule_combo'].grid_remove()
 
     def show_diameter_thickness(self, show=True):

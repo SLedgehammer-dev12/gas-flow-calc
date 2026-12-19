@@ -2,7 +2,8 @@
 
 Renders a true 3D cylindrical pipe mesh along the pipeline length, color-mapped by
 Pressure (bar) or Velocity (m/s), with inlet/outlet flanges, flow direction arrow,
-camera presets (Isometric, Side, Top), and full Light / Dark / High-Contrast theme support.
+two-phase transition marker, camera presets (Isometric, Side, Top), and full
+Light / Dark / High-Contrast theme support.
 """
 
 import math
@@ -13,6 +14,33 @@ from constants import BAR_TO_PA
 from format_utils import safe_number
 from theme_colors import resolve_colors
 from translations import t
+from ui.widgets import ValidationHelper
+
+
+def style_mpl_toolbar(toolbar, theme="light"):
+    """Apply Light/Dark/High-Contrast styling to Matplotlib NavigationToolbar2Tk."""
+    if toolbar is None:
+        return
+    colors = resolve_colors(theme)
+    bg = colors["bg"]
+    fg = colors["txt_dark"]
+    # Matplotlib toolbar icons are black monochrome PNGs; keep button surface light enough for icon visibility
+    btn_bg = "#e8eaf6" if theme == "light" else ("#cfd8dc" if theme == "dark" else "#ffffff")
+    try:
+        toolbar.config(background=bg)
+    except Exception:
+        pass
+    for child in toolbar.winfo_children():
+        try:
+            cls = child.winfo_class()
+            if cls in ("Button", "Checkbutton"):
+                child.config(background=btn_bg, activebackground=colors["accent_light"])
+            elif cls == "Label":
+                child.config(background=bg, foreground=fg)
+            else:
+                child.config(background=bg)
+        except Exception:
+            pass
 
 
 def _cleanup_container(container):
@@ -23,21 +51,43 @@ def _cleanup_container(container):
         except Exception:
             pass
         container._active_3d_fig = None
+    container._active_3d_ax = None
     for widget in container.winfo_children():
         widget.destroy()
+
+
+def clear_3d_pipeline(container):
+    """Clear the 3D view container and show the empty-state hint label."""
+    _cleanup_container(container)
+    ttk.Label(container, text=t("view3d_no_data"), style="Hint.TLabel").pack(expand=True)
 
 
 def _extract_pipe_od_mm(result, app=None):
     pipe = (result or {}).get("selected_pipe")
     if isinstance(pipe, dict) and pipe.get("OD_mm"):
         return float(pipe["OD_mm"])
-    if app is not None and hasattr(app, "diam_var"):
-        try:
-            val = float(app.diam_var.get())
-            if val > 0:
-                return val
-        except Exception:
-            pass
+
+    if app is not None:
+        snap = getattr(app, "_active_ui_state", None)
+        if isinstance(snap, dict):
+            snap_d = ValidationHelper.parse_float(snap.get("diam_val"), None)
+            if snap_d and snap_d > 0:
+                return snap_d
+        if hasattr(app, "diam_var"):
+            var = app.diam_var
+            raw = None
+            try:
+                raw = var.get()
+            except tk.TclError:
+                try:
+                    raw = var._tk.globalgetvar(var._name)
+                except Exception:
+                    raw = None
+            except Exception:
+                raw = None
+            parsed = ValidationHelper.parse_float(raw, None)
+            if parsed and parsed > 0:
+                return parsed
     return 150.0
 
 
@@ -54,36 +104,45 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
     press = [(safe_number(p, 0.0) or 0.0) / BAR_TO_PA for p in data.get("pressure", [])]
     vel = [safe_number(v, 0.0) or 0.0 for v in data.get("velocity", [])]
     n = min(len(dist), len(press), len(vel))
-    if n < 2:
-        # Ensure at least 2 points along X so a 3D pipe segment can still be rendered
-        if n == 1:
-            dist = [dist[0], dist[0] + 1.0]
-            press = [press[0], press[0]]
-            vel = [vel[0], vel[0]]
-            n = 2
-        else:
-            return None, None
+    if n == 0:
+        return None, None
+    if n == 1:
+        dist = [dist[0], dist[0] + 1.0]
+        press = [press[0], press[0]]
+        vel = [vel[0], vel[0]]
     else:
         dist, press, vel = dist[:n], press[:n], vel[:n]
+
+    # Resample short profiles to at least 20 axial segments so gradients render smoothly without dropping outlet values
+    x_raw = np.array(dist, dtype=float)
+    p_raw = np.array(press, dtype=float)
+    v_raw = np.array(vel, dtype=float)
+    if len(x_raw) < 20 and x_raw[-1] > x_raw[0]:
+        x_arr = np.linspace(x_raw[0], x_raw[-1], 21)
+        p_arr = np.interp(x_arr, x_raw, p_raw)
+        v_arr = np.interp(x_arr, x_raw, v_raw)
+    else:
+        x_arr, p_arr, v_arr = x_raw, p_raw, v_raw
 
     colors = resolve_colors(theme)
     bg_color = colors["bg"]
     card_color = colors["card_bg"]
     text_color = colors["txt_dark"]
     accent = colors["accent"]
-    grid_color = "#2c2c38" if theme == "dark" else ("#555555" if theme == "contrast" else "#d0d7de")
+    grid_color = "#323244" if theme == "dark" else ("#666666" if theme == "contrast" else "#d0d7de")
 
     od_mm = _extract_pipe_od_mm(result, app=app)
     radius_mm = max(10.0, od_mm / 2.0)
 
-    x_arr = np.array(dist, dtype=float)
     theta = np.linspace(0.0, 2.0 * math.pi, 32)
     X, THETA = np.meshgrid(x_arr, theta)
     Y = radius_mm * np.cos(THETA)
     Z = radius_mm * np.sin(THETA)
 
-    values = np.array(press if metric == "pressure" else vel, dtype=float)
-    val_grid = np.tile(values, (len(theta), 1))
+    values = p_arr if metric == "pressure" else v_arr
+    # Use quad-midpoint values matching (len(theta)-1, len(x_arr)-1) surface faces so outlet values[-1] are included
+    seg_vals = 0.5 * (values[:-1] + values[1:])
+    val_grid = np.tile(seg_vals, (len(theta) - 1, 1))
     vmin, vmax = float(np.min(values)), float(np.max(values))
     if abs(vmax - vmin) < 1e-9:
         vmin -= 0.5
@@ -99,7 +158,7 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
     ax = fig.add_subplot(111, projection="3d")
     ax.set_facecolor(card_color)
 
-    # 3D Pipe cylinder surface
+    # 3D Pipe cylinder surface (shade=False preserves exact colorbar-to-surface mapping)
     ax.plot_surface(
         X, Y, Z,
         facecolors=facecolors,
@@ -107,8 +166,8 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
         cstride=1,
         linewidth=0.0,
         antialiased=True,
-        shade=True,
-        alpha=0.94,
+        shade=False,
+        alpha=0.95,
     )
 
     # Inlet & Outlet flange rings (1.35x OD)
@@ -120,22 +179,32 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
     ax.plot(np.full_like(theta, x_arr[0]), fy, fz, color=flange_col, linewidth=2.5)
     ax.plot(np.full_like(theta, x_arr[-1]), fy, fz, color=out_col, linewidth=2.5)
 
-    # Centerline flow arrow above pipe
-    span_x = max(1.0, float(x_arr[-1] - x_arr[0]))
-    arrow_z = radius_mm * 1.65
-    ax.quiver(
-        x_arr[0] + 0.15 * span_x, 0.0, arrow_z,
-        0.70 * span_x, 0.0, 0.0,
-        color=accent,
-        arrow_length_ratio=0.12,
-        linewidth=2.0,
-    )
+    # Optional two-phase transition ring marker
+    phase_info = (result or {}).get("phase_info") or {}
+    trans_m = (result or {}).get("transition_to_two_phase_m")
+    if trans_m is None:
+        trans_m = phase_info.get("transition_to_two_phase_m")
+    if trans_m is not None and x_arr[0] <= trans_m <= x_arr[-1]:
+        ax.plot(np.full_like(theta, float(trans_m)), fy * 1.05, fz * 1.05, color="#ff5252", linewidth=2.2, linestyle="--")
 
-    # Inlet / Outlet 3D annotations
-    inlet_lbl = f"{t('view3d_inlet')}\n{press[0]:.2f} bar\n{vel[0]:.1f} m/s"
-    outlet_lbl = f"{t('view3d_outlet')}\n{press[-1]:.2f} bar\n{vel[-1]:.1f} m/s"
-    ax.text(x_arr[0], 0.0, -radius_mm * 1.85, inlet_lbl, color=flange_col, fontsize=8, ha="center", fontweight="bold")
-    ax.text(x_arr[-1], 0.0, -radius_mm * 1.85, outlet_lbl, color=out_col, fontsize=8, ha="center", fontweight="bold")
+    # Scale-invariant 3D flow arrow above pipe
+    span_x = max(1.0, float(x_arr[-1] - x_arr[0]))
+    arrow_z = radius_mm * 1.60
+    ax_start = x_arr[0] + 0.18 * span_x
+    ax_end = x_arr[0] + 0.82 * span_x
+    head_dx = 0.06 * span_x
+    head_dy = 0.32 * radius_mm
+    ax.plot([ax_start, ax_end], [0.0, 0.0], [arrow_z, arrow_z], color=accent, linewidth=2.2)
+    ax.plot([ax_end - head_dx, ax_end], [head_dy, 0.0], [arrow_z, arrow_z], color=accent, linewidth=2.2)
+    ax.plot([ax_end - head_dx, ax_end], [-head_dy, 0.0], [arrow_z, arrow_z], color=accent, linewidth=2.2)
+
+    # Inlet / Outlet 3D annotations offset in Y/Z with background box so Top View never occludes text
+    inlet_lbl = f"{t('view3d_inlet')}\n{p_arr[0]:.2f} bar\n{v_arr[0]:.1f} m/s"
+    outlet_lbl = f"{t('view3d_outlet')}\n{p_arr[-1]:.2f} bar\n{v_arr[-1]:.1f} m/s"
+    bbox_in = dict(boxstyle="round,pad=0.25", facecolor=card_color, edgecolor=flange_col, alpha=0.88)
+    bbox_out = dict(boxstyle="round,pad=0.25", facecolor=card_color, edgecolor=out_col, alpha=0.88)
+    ax.text(x_arr[0], -radius_mm * 1.35, -radius_mm * 1.60, inlet_lbl, color=flange_col, fontsize=8, ha="center", fontweight="bold", bbox=bbox_in)
+    ax.text(x_arr[-1], -radius_mm * 1.35, -radius_mm * 1.60, outlet_lbl, color=out_col, fontsize=8, ha="center", fontweight="bold", bbox=bbox_out)
 
     # Colorbar
     mappable = cm.ScalarMappable(norm=norm, cmap=cmap)
@@ -144,9 +213,12 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
     cbar_label = t("view3d_metric_pressure") if metric == "pressure" else t("view3d_metric_velocity")
     cbar.set_label(cbar_label, color=text_color, fontsize=9)
     cbar.ax.yaxis.set_tick_params(color=text_color, labelcolor=text_color)
+    try:
+        cbar.outline.set_edgecolor(grid_color)
+    except Exception:
+        pass
 
-    # Axes styling
-    pipe_info = ""
+    # Axes styling & proportional pipe box aspect
     sel = (result or {}).get("selected_pipe")
     if isinstance(sel, dict) and sel.get("nominal"):
         pipe_info = f" — NPS {sel['nominal']}\" Sch {sel.get('schedule', '')} (OD {od_mm:.1f} mm)"
@@ -158,6 +230,10 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
     ax.set_zlabel(t("view3d_radial_axis"), color=text_color, fontsize=8, labelpad=4)
     ax.set_ylim(-radius_mm * 2.2, radius_mm * 2.2)
     ax.set_zlim(-radius_mm * 2.2, radius_mm * 2.2)
+    try:
+        ax.set_box_aspect((2.6, 1.0, 1.0))
+    except Exception:
+        pass
     ax.tick_params(colors=text_color, labelsize=7)
     ax.view_init(elev=elev, azim=azim)
 
@@ -165,15 +241,20 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
         try:
             axis.pane.set_facecolor(card_color)
             axis.pane.set_edgecolor(grid_color)
+            axis._axinfo["grid"]["color"] = grid_color
         except Exception:
             pass
 
-    fig.tight_layout()
+    fig.subplots_adjust(left=0.04, right=0.86, top=0.90, bottom=0.08)
     return fig, ax
 
 
 def show_3d_pipeline(container, result, app=None, metric=None):
     """Render interactive 3D pipeline view inside the given Tkinter container."""
+    prev_ax = getattr(container, "_active_3d_ax", None)
+    elev = getattr(prev_ax, "elev", 24) if prev_ax is not None else 24
+    azim = getattr(prev_ax, "azim", -58) if prev_ax is not None else -58
+
     _cleanup_container(container)
 
     if not result or not (result.get("profile_data") or {}).get("distance"):
@@ -210,7 +291,7 @@ def show_3d_pipeline(container, result, app=None, metric=None):
         value="velocity", command=_on_metric_change,
     ).pack(side="left", padx=4)
 
-    fig, ax = build_3d_pipeline_figure(result, metric=active_metric, theme=theme, app=app)
+    fig, ax = build_3d_pipeline_figure(result, metric=active_metric, theme=theme, app=app, elev=elev, azim=azim)
     if fig is None:
         ttk.Label(container, text=t("view3d_no_data"), style="Hint.TLabel").pack(expand=True)
         return
@@ -220,8 +301,8 @@ def show_3d_pipeline(container, result, app=None, metric=None):
         canvas.draw()
         canvas.get_tk_widget().pack(fill="both", expand=True)
 
-        def _set_cam(elev, azim):
-            ax.view_init(elev=elev, azim=azim)
+        def _set_cam(new_elev, new_azim):
+            ax.view_init(elev=new_elev, azim=new_azim)
             canvas.draw_idle()
 
         ttk.Button(ctrl, text=t("view3d_cam_top"), width=8, command=lambda: _set_cam(88, -90)).pack(side="right", padx=2)
@@ -231,11 +312,13 @@ def show_3d_pipeline(container, result, app=None, metric=None):
         try:
             toolbar = NavigationToolbar2Tk(canvas, container, pack_toolbar=False)
             toolbar.update()
+            style_mpl_toolbar(toolbar, theme)
             toolbar.pack(side="bottom", fill="x")
         except Exception:
             pass
 
         container._active_3d_fig = fig
+        container._active_3d_ax = ax
     except Exception as e:
         fig.clear()
         if app:

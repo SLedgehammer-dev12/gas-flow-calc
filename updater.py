@@ -11,7 +11,7 @@ import base64
 from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from app_paths import load_config, save_config
 
@@ -37,6 +37,27 @@ _ALLOWED_GITHUB_HOSTS = {
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 _MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
+
+
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validated_url = Updater._validate_github_url(newurl)
+        new_req = super().redirect_request(req, fp, code, msg, headers, validated_url)
+        if new_req is None:
+            return None
+        old_host = (urlparse(req.full_url).hostname or "").lower()
+        new_host = (urlparse(validated_url).hostname or "").lower()
+        if old_host != new_host:
+            new_req.remove_header("Authorization")
+            new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
+def _safe_urlopen(req, timeout=60):
+    return build_opener(_SafeRedirectHandler()).open(req, timeout=timeout)
+
+
+urlopen = _safe_urlopen
 
 DEFAULT_CONFIG = {
     "repo": "SLedgehammer-dev12/gas-flow-calc",
@@ -752,7 +773,23 @@ class Updater:
                     total_size += max(0, entry.file_size)
                     if total_size > _MAX_ZIP_UNCOMPRESSED_BYTES:
                         raise RuntimeError("Guvenlik: Zip dosyasi maksimum izin verilen boyutu asiyor.")
-                zf.extractall(tmp_root)
+
+                actual_total = 0
+                for entry in zf.infolist():
+                    target_path = os.path.abspath(os.path.join(tmp_root, entry.filename))
+                    if entry.is_dir():
+                        os.makedirs(target_path, exist_ok=True)
+                        continue
+                    os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                    with zf.open(entry, "r") as src, open(target_path, "wb") as dst:
+                        while True:
+                            chunk = src.read(65536)
+                            if not chunk:
+                                break
+                            actual_total += len(chunk)
+                            if actual_total > _MAX_ZIP_UNCOMPRESSED_BYTES:
+                                raise RuntimeError("Guvenlik: Zip dosyasi maksimum izin verilen boyutu asiyor.")
+                            dst.write(chunk)
 
             entries = os.listdir(tmp_root)
             extracted_root = tmp_root

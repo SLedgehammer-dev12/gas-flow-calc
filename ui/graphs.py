@@ -1,6 +1,12 @@
 from translations import t
 from theme_colors import resolve_colors
 from format_utils import safe_number
+from ui.view_3d import style_mpl_toolbar
+
+
+def clear_graphs(container):
+    """Clear any previously rendered 2D charts and free Figure resources."""
+    _cleanup_previous_figure(container)
 
 
 def _cleanup_previous_figure(container):
@@ -20,6 +26,7 @@ def show_graphs(container, result, app=None):
     if not result:
         if app:
             app.log_message("Grafikler: Hesaplama sonucu bulunamadi.", level="WARNING")
+        _cleanup_previous_figure(container)
         return
 
     try:
@@ -72,11 +79,15 @@ def show_graphs(container, result, app=None):
     press = [(safe_number(p, 0.0) or 0.0) / 1e5 for p in data.get('pressure', [])]  # bar
     vel = [safe_number(v, 0.0) or 0.0 for v in data.get('velocity', [])]  # m/s
     n = min(len(dist), len(press), len(vel))
+    if n == 0:
+        _cleanup_previous_figure(container)
+        return
     dist, press, vel = dist[:n], press[:n], vel[:n]
+    pt_marker = "o" if n == 1 else None
 
     # Basınç Grafiği
     ax1.set_facecolor(card_color)
-    ax1.plot(dist, press, color=line1_color, linewidth=2)
+    ax1.plot(dist, press, color=line1_color, linewidth=2, marker=pt_marker)
     ax1.set_ylabel(t("chart_pressure"), color=line1_color)
     ax1.tick_params(axis='y', labelcolor=line1_color, colors=text_color)
     ax1.tick_params(axis='x', colors=text_color)
@@ -87,7 +98,7 @@ def show_graphs(container, result, app=None):
 
     # Hız Grafiği
     ax2.set_facecolor(card_color)
-    ax2.plot(dist, vel, color=line2_color, linewidth=2)
+    ax2.plot(dist, vel, color=line2_color, linewidth=2, marker=pt_marker)
     ax2.set_xlabel(t("chart_distance"), color=text_color)
     ax2.set_ylabel(t("chart_velocity"), color=line2_color)
     ax2.tick_params(axis='y', labelcolor=line2_color, colors=text_color)
@@ -105,6 +116,7 @@ def show_graphs(container, result, app=None):
         try:
             toolbar = NavigationToolbar2Tk(canvas, container, pack_toolbar=False)
             toolbar.update()
+            style_mpl_toolbar(toolbar, theme)
             toolbar.pack(side="bottom", fill="x")
         except Exception:
             pass

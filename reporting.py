@@ -21,7 +21,20 @@ def _format_phase_section(result):
         else t("report_phase_section")
     )
 
-    lines = [title, f"{t('label_fluid_phase')}: {safe_text(phase_info.get('phase_label_tr', '-'))}"]
+    phase_key_map = {
+        "gas": "phase_label_gas",
+        "liquid": "phase_label_liquid",
+        "two_phase": "phase_label_twophase",
+        "supercritical": "phase_label_supercritical",
+        "unknown": "phase_label_unknown",
+    }
+    phase_key = phase_key_map.get(phase_info.get("phase"))
+    phase_label = (
+        t(phase_key, phase_info.get("phase_label_tr", "-"))
+        if phase_key
+        else safe_text(phase_info.get("phase_label_tr", "-"))
+    )
+    lines = [title, f"{t('label_fluid_phase')}: {phase_label}"]
     vapor_quality = phase_info.get("vapor_quality")
     if vapor_quality is not None:
         lines.append(f"{t('label_vapor_quality')}: {safe_format(vapor_quality, '.3f')}")
@@ -150,6 +163,8 @@ def _format_fluid_sections(inputs, result):
 def format_pressure_drop_report(inputs, result):
     report = t("report_title") + "\n"
     report += t("report_target_pressure_drop") + "\n"
+    if result.get("pressure_clamped"):
+        report += f"{t('label_warning')}: {t('warning_pressure_clamped')}\n"
     report += _format_phase_section(result)
     report += f"{t('label_inlet_pressure')}: {safe_format((safe_number(inputs['P_in'], 0.0) / 1e5), '.4f')} {t('label_pressure_bara')}\n"
     report += f"{t('label_outlet_pressure')}: {safe_format((safe_number(result['P_out'], 0.0) / 1e5), '.4f')} {t('label_pressure_bara')}\n"
@@ -171,6 +186,8 @@ def format_pressure_drop_report(inputs, result):
 def format_max_length_report(inputs, result):
     report = t("report_title") + "\n"
     report += t("report_target_max_length") + "\n"
+    if result.get("pressure_clamped"):
+        report += f"{t('label_warning')}: {t('warning_pressure_clamped')}\n"
     report += _format_phase_section(result)
     if "error" in result:
         report += f"{t('label_error')}: {safe_text(result['error'])}\n\n"
@@ -193,6 +210,8 @@ def format_max_length_report(inputs, result):
 def format_min_diameter_report(inputs, result):
     report = t("report_title") + "\n"
     report += t("report_target_min_diameter") + "\n"
+    if result.get("pressure_clamped"):
+        report += f"{t('label_warning')}: {t('warning_pressure_clamped')}\n"
     report += _format_phase_section(result)
     if "error" in result:
         report += f"{t('label_error')}: {safe_text(result['error'])}\n\n"
@@ -221,7 +240,14 @@ def format_min_diameter_report(inputs, result):
     report += f'{t("label_inlet_velocity")}: {safe_format(result["velocity_in"], ".2f")} {t("label_velocity_ms")}\n'
     report += f'{t("label_outlet_velocity")}: {safe_format(result["velocity_out"], ".2f")} {t("label_velocity_ms")}\n'
     report += f'{t("label_outlet_pressure")}: {safe_format((safe_number(result["P_out"], 0.0) / 1e5), ".4f")} {t("label_pressure_bara")}\n'
-    report += f'{t("label_status")}: {safe_text(result["velocity_status"])}\n\n'
+    status_code = result.get("velocity_status_code")
+    if status_code == "ok":
+        vel_status = t("vel_status_ok", result["velocity_status"])
+    elif status_code == "exceeded":
+        vel_status = t("vel_status_exceeded", result["velocity_status"])
+    else:
+        vel_status = safe_text(result["velocity_status"])
+    report += f'{t("label_status")}: {vel_status}\n\n'
     report += _format_advanced_section(result)
     report += _format_fluid_sections(inputs, result)
 
@@ -231,11 +257,15 @@ def format_min_diameter_report(inputs, result):
 
     report += t("report_alternatives") + "\n"
 
+    def _alt_note(alt_obj):
+        nk = alt_obj.get("note_key")
+        return t(nk, alt_obj.get("note", "")) if nk else safe_text(alt_obj.get("note", ""))
+
     if "thinner" in alternatives:
         alt = alternatives["thinner"]
         pipe = alt["pipe"]
         alt_result = alt["result"]
-        report += f'\n[1] {safe_text(alt["note"])}:\n'
+        report += f'\n[1] {_alt_note(alt)}:\n'
         report += f'   {t("label_nominal_diameter")}: {safe_text(pipe["nominal"])}" {safe_text(pipe["schedule"])} (ID: {safe_format(pipe["D_inner_mm"], ".2f")} {t("unit_mm")})\n'
         report += f'   {t("alt_outlet_velocity")}: {safe_format(alt_result["velocity_out"], ".2f")} {t("label_velocity_ms")}\n'
         report += f'   {t("alt_outlet_pressure")}: {safe_format((safe_number(alt_result["P_out"], 0.0) / 1e5), ".4f")} {t("label_pressure_bara")}\n'
@@ -244,7 +274,7 @@ def format_min_diameter_report(inputs, result):
         alt = alternatives["thicker"]
         pipe = alt["pipe"]
         alt_result = alt["result"]
-        report += f'\n[2] {safe_text(alt["note"])}:\n'
+        report += f'\n[2] {_alt_note(alt)}:\n'
         report += f'   {t("label_nominal_diameter")}: {safe_text(pipe["nominal"])}" {safe_text(pipe["schedule"])} (ID: {safe_format(pipe["D_inner_mm"], ".2f")} {t("unit_mm")})\n'
         report += f'   {t("alt_outlet_velocity")}: {safe_format(alt_result["velocity_out"], ".2f")} {t("label_velocity_ms")}\n'
         report += f'   {t("alt_outlet_pressure")}: {safe_format((safe_number(alt_result["P_out"], 0.0) / 1e5), ".4f")} {t("label_pressure_bara")}\n'
@@ -253,7 +283,7 @@ def format_min_diameter_report(inputs, result):
         alt = alternatives["lowest_weight"]
         pipe = alt["pipe"]
         alt_result = alt["result"]
-        report += f'\n[*] {safe_text(alt["note"])}:\n'
+        report += f'\n[*] {_alt_note(alt)}:\n'
         report += f'   {t("label_nominal_diameter")}: {safe_text(pipe["nominal"])}" {safe_text(pipe["schedule"])} (ID: {safe_format(pipe["D_inner_mm"], ".2f")} {t("unit_mm")})\n'
         report += f'   {t("alt_unit_weight")}: {safe_format(pipe.get("weight_per_m", 0), ".2f")} kg/m\n'
         report += f'   {t("alt_outlet_velocity")}: {safe_format(alt_result["velocity_out"], ".2f")} {t("label_velocity_ms")}\n'

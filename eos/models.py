@@ -12,8 +12,10 @@ from eos.solver import solve_cubic
 
 def _cubic_ln_phi(Z, A, B, EOS_type):
     """Dimensionless fugacity coefficient ln(phi) for PR or SRK root selection."""
-    if Z <= B:
+    if Z <= 0 or Z <= B:
         return float("inf")
+    if B <= 1e-15:
+        return (Z - 1.0) - math.log(Z) - (A / Z)
     if EOS_type == "PR":
         s2 = math.sqrt(2.0)
         term = (Z + (1.0 + s2) * B) / (Z + (1.0 - s2) * B)
@@ -66,14 +68,15 @@ def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None,
         a1 = A - B - B ** 2
         a0 = -A * B
     roots = solve_cubic(a2, a1, a0)
-    physical_roots = [r for r in roots if r > B]
+    physical_roots = []
+    for r in roots:
+        if r > B and r > 0 and all(abs(r - seen) > 1e-12 for seen in physical_roots):
+            physical_roots.append(r)
     if len(physical_roots) > 1:
         Z = min(physical_roots, key=lambda r: _cubic_ln_phi(r, A, B, EOS_type))
     elif physical_roots:
         Z = physical_roots[0]
     else:
-        Z = max(roots)
-    if Z <= 0:
         raise ValueError(
             f"{EOS_type} modelinde P={P / BAR_TO_PA:.1f} bara, T={T:.1f} K noktasinda gercek kok bulunamadi."
         )
@@ -81,6 +84,7 @@ def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None,
     MW_mix = sum(c["y"] * c["MW"] for c in components)
     density = (P * MW_mix * G_PER_MOL_TO_KG_PER_MOL) / (Z * R_J_MOL_K * T)
     standard_density = calculate_standard_density(MW_mix)
+    # shortcut: gas LGE viscosity and ideal-gas sonic velocity used even on liquid root (Z<0.2); upgrade with liquid viscosity/sound-speed model if cryogenic/liquid lines need <5% accuracy
     viscosity = lee_gonzalez_eakin_viscosity(T, density, MW_mix)
 
     Cp_mix, Cv_mix = calculate_mixture_cp_cv(

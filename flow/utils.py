@@ -50,7 +50,11 @@ def churchill_friction_factor(Re, relative_roughness, log_callback=None):
         return 0.02
     if Re < 2000:
         return 64.0 / Re
-    A = (2.457 * math.log(1.0 / ((7.0 / Re) ** 0.9 + 0.27 * relative_roughness))) ** 16
+    if relative_roughness > 0.05 and log_callback:
+        log_callback(f"Churchill: Yuksek bagil puruzluluk ({relative_roughness:.3f} > 0.05), korelasyon siniri zorlaniyor.", level="WARNING")
+    rr_clamped = min(max(relative_roughness, 0.0), 0.5)
+    inner = max(min((7.0 / Re) ** 0.9 + 0.27 * rr_clamped, 0.999999), 1e-30)
+    A = (2.457 * math.log(1.0 / inner)) ** 16
     B = (37530.0 / Re) ** 16
     f_churchill = 8.0 * ((8.0 / Re) ** 12.0 + 1.0 / (A + B) ** 1.5) ** (1.0 / 12.0)
     return f_churchill
@@ -117,10 +121,6 @@ def two_phase_segment_loss(
         dL, D_m, area, relative_roughness, K_seg, log_callback,
     )
 
-    dp_liquid = max(liquid_loss["dp_total"], 1e-12)
-    dp_vapor = max(vapor_loss["dp_total"], 1e-12)
-    X = math.sqrt(dp_liquid / dp_vapor)
-
     ReL = liquid_loss["Re"]
     ReV = vapor_loss["Re"]
     lam_L = ReL < 2000
@@ -134,9 +134,17 @@ def two_phase_segment_loss(
     else:
         C = 20
 
-    # Division-free Lockhart-Martinelli form avoids 1/X^2 clamping underestimation near x->1
-    dp_total = dp_liquid + C * math.sqrt(dp_liquid * dp_vapor) + dp_vapor
-    phi_l_sq = dp_total / dp_liquid
+    def _lm_combine(dp_l, dp_v):
+        if dp_l <= 0.0 and dp_v <= 0.0:
+            return 0.0
+        dp_l_pos = max(dp_l, 0.0)
+        dp_v_pos = max(dp_v, 0.0)
+        return dp_l_pos + C * math.sqrt(dp_l_pos * dp_v_pos) + dp_v_pos
+
+    dp_friction = _lm_combine(liquid_loss["dp_friction"], vapor_loss["dp_friction"]) if dL > 0 else 0.0
+    dp_fitting = _lm_combine(liquid_loss["dp_fitting"], vapor_loss["dp_fitting"]) if K_seg > 0 else 0.0
+    dp_total = dp_friction + dp_fitting
+    phi_l_sq = (dp_total / max(liquid_loss["dp_total"], 1e-12)) if dp_total > 0 else 1.0
 
     bulk_density = 1.0 / (
         quality_mass / split_props["rho_vapor"]
@@ -146,8 +154,9 @@ def two_phase_segment_loss(
 
     return {
         "dp_total": dp_total,
-        "dp_friction": dp_total,
-        "dp_fitting": 0.0,
+        "dp_friction": dp_friction,
+        "dp_fitting": dp_fitting,
+        "dp_acceleration": 0.0,
         "velocity": bulk_velocity,
         "Re": vapor_loss["Re"],
         "f": vapor_loss["f"],
@@ -252,6 +261,7 @@ def panhandle_b_flow_rate(P_in_pa, P_out_pa, D_m, L, T_K, MW_kg_kmol, Z_avg, eff
 
 
 def compute_empirical_pressure_drop(P_in_pa, P_out_pa, D_m, L, T_K, MW_kg_kmol, Z_avg, m_dot):
+    # shortcut: empirical equations omit fittings total_k and hold Z_avg constant; upgrade to Levenberg-Marquardt/equivalent-length if fitting-heavy lines need empirical comparison
     def solve_p_out(flow_fn):
         if L <= 0 or D_m <= 0 or m_dot <= 0 or P_in_pa <= MIN_PRESSURE_PA:
             return P_out_pa, 0.0

@@ -24,7 +24,11 @@ def solve_cubic(a2, a1, a0):
         r1 = -u - offset
         return [r0, r1, r1]
     else:
-        cos_arg = max(-1.0, min(1.0, -q / 2.0 / math.sqrt(-(p / three) ** 3)))
+        denom_sq = -(p / three) ** 3
+        if denom_sq <= 0.0 or -p / three <= 0.0:
+            r0 = -offset
+            return [r0, r0, r0]
+        cos_arg = max(-1.0, min(1.0, -q / 2.0 / math.sqrt(denom_sq)))
         phi = math.acos(cos_arg)
         two_sqrt = 2.0 * math.sqrt(-p / three)
         r0 = two_sqrt * math.cos(phi / three) - offset
