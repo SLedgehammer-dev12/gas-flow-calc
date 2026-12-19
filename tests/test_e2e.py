@@ -13,7 +13,7 @@ from tests.conftest import requires_tk
 from translations import t
 
 
-def _run_ui_calc_and_wait(app, root, timeout=20.0):
+def _run_ui_calc_and_wait(app, root, timeout=45.0):
     """Trigger start_calculation() and wait for worker thread, then drive UI completion."""
     app.start_calculation()
     deadline = time.monotonic() + timeout

@@ -203,8 +203,17 @@ jobs:
 
           gh release view "$TAG_NAME" >/dev/null 2>&1 || gh release create "$TAG_NAME" --generate-notes --title "$TAG_NAME"
 
-          for f in release-artifacts/*; do
-            if [ -f "$f" ]; then
-              gh release upload "$TAG_NAME" "$f" --clobber
-            fi
-          done
+          has_exe=$(find release-artifacts -type f -name '*.exe' | head -n 1)
+          has_dmg=$(find release-artifacts -type f -name '*.dmg' | head -n 1)
+          has_zip=$(find release-artifacts -type f -name '*_source.zip' | head -n 1)
+          has_win_sum=$(find release-artifacts -type f -name 'SHA256SUMS_WIN.txt' | head -n 1)
+          has_mac_sum=$(find release-artifacts -type f -name 'SHA256SUMS_MAC.txt' | head -n 1)
+          if [ -z "$has_exe" ] || [ -z "$has_dmg" ] || [ -z "$has_zip" ] || [ -z "$has_win_sum" ] || [ -z "$has_mac_sum" ]; then
+            echo "ERROR: Missing expected release artifact(s) in release-artifacts/"
+            find release-artifacts -type f
+            exit 1
+          fi
+
+          while IFS= read -r -d '' f; do
+            gh release upload "$TAG_NAME" "$f" --clobber
+          done < <(find release-artifacts -type f -print0)
