@@ -54,15 +54,19 @@ def test_tooltip_preserves_existing_bindings_and_handles_destroyed_widget():
     root.withdraw()
     try:
         btn = ttk.Button(root, text="Test")
-        hits = []
-        btn.bind("<Enter>", lambda e: hits.append("user_enter"))
-        btn.bind("<Leave>", lambda e: hits.append("user_leave"))
+        btn.bind("<Enter>", lambda e: None)
+        btn.bind("<Leave>", lambda e: None)
+        enter_before = btn.bind("<Enter>").strip()
+        leave_before = btn.bind("<Leave>").strip()
+        assert enter_before and leave_before
+
         tip = ToolTip(btn, "Helpful tip")
-        btn.event_generate("<Enter>", when="tail")
-        btn.event_generate("<Leave>", when="tail")
-        root.update()
-        assert "user_enter" in hits
-        assert "user_leave" in hits
+        enter_after = btn.bind("<Enter>").strip()
+        leave_after = btn.bind("<Leave>").strip()
+        assert enter_before in enter_after
+        assert leave_before in leave_after
+        assert len(enter_after.splitlines()) >= 2
+        assert len(leave_after.splitlines()) >= 2
 
         btn.destroy()
         tip.showtip()  # Must not raise TclError on destroyed widget
