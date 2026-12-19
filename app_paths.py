@@ -7,7 +7,19 @@ import tempfile
 
 APP_DIR_NAME = "Gas Flow Calc"
 _LEGACY_APP_DIR_NAMES = ["Gas Flow Calc V6.1"]
-_SENSITIVE_MIGRATION_KEYS = {"github_token", "repo"}
+_SENSITIVE_MIGRATION_KEYS = {
+    "github_token",
+    "repo",
+    "require_sha256",
+    "exclude_on_apply",
+    "app_subdir_in_zip",
+    "private_repo",
+    "update_mode",
+    "branch",
+    "version_source_path",
+    "version_regex",
+    "asset_name_regex",
+}
 
 
 def get_app_data_base_dir():
@@ -43,15 +55,15 @@ def _get_legacy_app_data_dir(old_name):
     return os.path.join(base_dir, old_name)
 
 
-_MIGRATION_DONE = False
+_MIGRATED_DIRS = set()
 
 
 def _migrate_legacy_app_data():
     """Migrate config and session from old versioned app-data dirs to the stable dir."""
-    global _MIGRATION_DONE
-    if _MIGRATION_DONE:
-        return
     new_dir = get_app_data_dir()
+    normalized_new = os.path.normcase(os.path.abspath(new_dir))
+    if normalized_new in _MIGRATED_DIRS:
+        return
     new_cfg = os.path.join(new_dir, "config.json")
     new_ses = os.path.join(new_dir, ".lang_change_session.json")
     for old_name in _LEGACY_APP_DIR_NAMES:
@@ -63,6 +75,8 @@ def _migrate_legacy_app_data():
             if os.path.exists(old_cfg):
                 try:
                     shutil.copy2(old_cfg, new_cfg)
+                    if os.name == "posix":
+                        os.chmod(new_cfg, 0o600)
                 except Exception:
                     pass
         if not os.path.exists(new_ses):
@@ -70,10 +84,12 @@ def _migrate_legacy_app_data():
             if os.path.exists(old_ses):
                 try:
                     shutil.copy2(old_ses, new_ses)
+                    if os.name == "posix":
+                        os.chmod(new_ses, 0o600)
                 except Exception:
                     pass
         break
-    _MIGRATION_DONE = True
+    _MIGRATED_DIRS.add(normalized_new)
 
 
 def get_config_path():

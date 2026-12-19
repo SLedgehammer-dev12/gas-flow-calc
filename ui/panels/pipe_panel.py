@@ -113,6 +113,7 @@ class PipePanel(ttk.LabelFrame):
         )
         self.widgets['target_p_unit'] = ttk.Combobox(geo_frame, values=["Barg", "Bara", "Psig", "Psia"], width=8, state="readonly")
         self.widgets['target_p_unit'].set("Barg")
+        self.widgets['target_p_unit'].bind("<<ComboboxSelected>>", self._on_target_p_unit_changed)
 
         self.widgets['lbl_max_vel'] = ttk.Label(geo_frame, text=t("max_velocity"))
         self.widgets['max_vel_var'] = tk.DoubleVar(value=20)
@@ -126,10 +127,10 @@ class PipePanel(ttk.LabelFrame):
             allow_negative=False
         )
 
-        # Tasarım Faktörleri (Min Çap için)
+        # Tasarım Faktörleri (Min Çap için — 2 satırda dar pencerelerde kırpılmayı önler)
         self.widgets['design_frame'] = ttk.LabelFrame(self, text=t("section_design_criteria"), padding=5)
 
-        ttk.Label(self.widgets['design_frame'], text=t("design_pressure")).grid(row=0, column=0, sticky="w")
+        ttk.Label(self.widgets['design_frame'], text=t("design_pressure")).grid(row=0, column=0, sticky="w", pady=2)
         self.widgets['p_design_var'] = tk.DoubleVar(value=82.5)
         self.widgets['ent_p_design'] = ValidatedEntry(
             self.widgets['design_frame'],
@@ -140,12 +141,12 @@ class PipePanel(ttk.LabelFrame):
             allow_zero=False,
             allow_negative=False
         )
-        self.widgets['ent_p_design'].grid(row=0, column=1, padx=5)
+        self.widgets['ent_p_design'].grid(row=0, column=1, padx=5, sticky="w")
         self.widgets['p_design_unit'] = ttk.Combobox(self.widgets['design_frame'], values=["Barg", "Bara", "Psig", "Psia"], width=8, state="readonly")
         self.widgets['p_design_unit'].set("Barg")
-        self.widgets['p_design_unit'].grid(row=0, column=2)
+        self.widgets['p_design_unit'].grid(row=0, column=2, sticky="w")
 
-        ttk.Label(self.widgets['design_frame'], text=t("factor_f")).grid(row=0, column=3, padx=(15, 5))
+        ttk.Label(self.widgets['design_frame'], text=t("factor_f")).grid(row=1, column=0, sticky="w", pady=(4, 2))
         self.widgets['factor_f'] = tk.DoubleVar(value=0.72)
         self.widgets['ent_factor_f'] = ValidatedEntry(
             self.widgets['design_frame'],
@@ -157,10 +158,10 @@ class PipePanel(ttk.LabelFrame):
             allow_zero=False,
             allow_negative=False
         )
-        self.widgets['ent_factor_f'].grid(row=0, column=4)
+        self.widgets['ent_factor_f'].grid(row=1, column=1, padx=5, sticky="w")
         ToolTip(self.widgets['ent_factor_f'], t("tooltip_factor_f"))
 
-        ttk.Label(self.widgets['design_frame'], text=t("factor_e")).grid(row=0, column=5, padx=(15, 5))
+        ttk.Label(self.widgets['design_frame'], text=t("factor_e")).grid(row=1, column=2, padx=(10, 5), sticky="w")
         self.widgets['factor_e'] = tk.DoubleVar(value=1.0)
         self.widgets['ent_factor_e'] = ValidatedEntry(
             self.widgets['design_frame'],
@@ -172,10 +173,10 @@ class PipePanel(ttk.LabelFrame):
             allow_zero=False,
             allow_negative=False
         )
-        self.widgets['ent_factor_e'].grid(row=0, column=6)
+        self.widgets['ent_factor_e'].grid(row=1, column=3, sticky="w")
         ToolTip(self.widgets['ent_factor_e'], t("tooltip_factor_e"))
 
-        ttk.Label(self.widgets['design_frame'], text=t("factor_t")).grid(row=0, column=7, padx=(15, 5))
+        ttk.Label(self.widgets['design_frame'], text=t("factor_t")).grid(row=1, column=4, padx=(10, 5), sticky="w")
         self.widgets['factor_t'] = tk.DoubleVar(value=1.0)
         self.widgets['ent_factor_t'] = ValidatedEntry(
             self.widgets['design_frame'],
@@ -187,17 +188,17 @@ class PipePanel(ttk.LabelFrame):
             allow_zero=False,
             allow_negative=False
         )
-        self.widgets['ent_factor_t'].grid(row=0, column=8)
+        self.widgets['ent_factor_t'].grid(row=1, column=5, sticky="w")
         ToolTip(self.widgets['ent_factor_t'], t("tooltip_factor_t"))
 
         # Optimizasyon Seçenekleri (Min Çap için)
         self.widgets['opt_weight_var'] = tk.BooleanVar(value=False)
         self.widgets['chk_opt_weight'] = ttk.Checkbutton(self.widgets['design_frame'], text=t("opt_lowest_weight"), variable=self.widgets['opt_weight_var'])
-        self.widgets['chk_opt_weight'].grid(row=1, column=0, columnspan=4, padx=5, pady=(10, 0), sticky="w")
+        self.widgets['chk_opt_weight'].grid(row=2, column=0, columnspan=3, padx=5, pady=(8, 0), sticky="w")
 
         self.widgets['fast_calc_var'] = tk.BooleanVar(value=True)
         self.widgets['chk_fast_calc'] = ttk.Checkbutton(self.widgets['design_frame'], text=t("fast_calc"), variable=self.widgets['fast_calc_var'])
-        self.widgets['chk_fast_calc'].grid(row=1, column=4, columnspan=5, padx=5, pady=(10, 0), sticky="w")
+        self.widgets['chk_fast_calc'].grid(row=2, column=3, columnspan=3, padx=5, pady=(8, 0), sticky="w")
 
         # Boru Elemanları (Fittings) — Collapsible
         self.widgets['_fittings_visible'] = False
@@ -231,21 +232,40 @@ class PipePanel(ttk.LabelFrame):
 
             if item == "Küresel Vana (Tam Açık)":
                 ttk.Label(self.widgets['fit_frame'], text="Kv:").grid(row=row, column=col+2)
-                ValidatedEntry(
+                self.widgets['ent_kv'] = ValidatedEntry(
                     self.widgets['fit_frame'],
                     textvariable=self.app.ball_valve_kv,
                     width=5,
                     validation_type="float",
                     min_value=0.0,
                     allow_negative=False
-                ).grid(row=row, column=col+3, padx=5)
+                )
+                self.widgets['ent_kv'].grid(row=row, column=col+3, padx=5)
 
     # ── Pipe Panel Methods ──
+
+    def _on_target_p_unit_changed(self, event=None):
+        unit = self.widgets['target_p_unit'].get()
+        ent = self.widgets['ent_target_p']
+        if unit == "Barg":
+            ent.min_value = -1.01325
+            ent.allow_zero = True
+            ent.allow_negative = True
+        elif unit == "Psig":
+            ent.min_value = -14.696
+            ent.allow_zero = True
+            ent.allow_negative = True
+        else:
+            ent.min_value = 0.0001
+            ent.allow_zero = False
+            ent.allow_negative = False
+        ent.validate_now()
 
     def _on_nps_changed(self, event=None):
         from data import ASME_B36_10M_DATA
         nps = self.app.nps_combo.get()
-        if nps == t("pipe_custom_nps"):
+        if nps in (t("pipe_custom_nps"), "__custom__", "Manuel / Özel", "Manual / Custom"):
+            self.app.nps_combo.set(t("pipe_custom_nps"))
             self.app.schedule_combo.config(values=[])
             self.app.schedule_combo.set("")
             self.app.ent_diam.config(state="normal")
@@ -255,9 +275,10 @@ class PipePanel(ttk.LabelFrame):
             data = ASME_B36_10M_DATA[nps]
             schedules = list(data["schedules"].keys())
             self.app.schedule_combo.config(values=schedules)
-            self.app.schedule_combo.set("")
+            default_sch = "STD" if "STD" in schedules else (schedules[0] if schedules else "")
+            self.app.schedule_combo.set(default_sch)
             self.app.diam_var.set(data["OD_mm"])
-            self.app.thick_var.set(0)
+            self.app.thick_var.set(data["schedules"].get(default_sch, 0) if default_sch else 0)
             self.app.ent_diam.config(state="readonly")
             self.app.ent_thick.config(state="readonly")
 
@@ -359,8 +380,14 @@ class PipePanel(ttk.LabelFrame):
             self.widgets['ent_thick'].grid_remove()
 
     def lock_pipe_fields(self, lock=True):
+        from data import ASME_B36_10M_DATA
         combo_state = "disabled" if lock else "readonly"
-        entry_state = "disabled" if lock else "normal"
+        if lock:
+            entry_state = "disabled"
+        elif self.widgets['nps_combo'].get() in ASME_B36_10M_DATA:
+            entry_state = "readonly"
+        else:
+            entry_state = "normal"
         self.widgets['nps_combo'].config(state=combo_state)
         self.widgets['schedule_combo'].config(state=combo_state)
         self.widgets['ent_diam'].config(state=entry_state)

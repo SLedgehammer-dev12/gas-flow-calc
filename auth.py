@@ -69,7 +69,7 @@ def _ensure_default_admin() -> dict:
     config = _load_auth_config()
     changed = False
     if ADMIN_USERNAME_KEY not in config:
-        config[ADMIN_USERNAME_KEY] = hash_password(DEFAULT_ADMIN_USERNAME)
+        config[ADMIN_USERNAME_KEY] = hash_username(DEFAULT_ADMIN_USERNAME)
         changed = True
     if ADMIN_HASH_KEY not in config:
         config[ADMIN_HASH_KEY] = hash_password(DEFAULT_ADMIN_PASSWORD)
@@ -98,7 +98,7 @@ def validate_password_strength(password: str):
             f"Sifre en az {MIN_PASSWORD_LENGTH} karakter olmalidir.",
             f"Password must be at least {MIN_PASSWORD_LENGTH} characters.",
         )
-    if not re.search(r"[A-Z\u00C0-\u00DC]", password):
+    if not any(ch.isupper() for ch in password):
         return False, _msg(
             "auth_weak_uppercase",
             "Sifre en az bir buyuk harf icermelidir.",
@@ -219,7 +219,29 @@ def _get_lockout_duration(lockout_cycles: int) -> int:
     return min(duration, BRUTE_FORCE_MAX_DELAY)
 
 
+def _sync_lockout_state_from_disk(key: str):
+    """Sync in-memory lockout entry with persisted HMAC-signed disk state when present."""
+    try:
+        config = load_config()
+        raw = config.get(LOCKOUT_STATE_KEY)
+        if raw is None:
+            return
+        disk_state = _load_lockout_state()
+        if key in disk_state:
+            mem = _lockout_state[key]
+            dsk = disk_state[key]
+            if (
+                dsk.get("locked_until", 0.0) > mem.get("locked_until", 0.0)
+                or dsk.get("lockout_cycles", 0) > mem.get("lockout_cycles", 0)
+                or dsk.get("total_attempts", 0) > mem.get("total_attempts", 0)
+            ):
+                _lockout_state[key] = dict(dsk)
+    except Exception:
+        pass
+
+
 def _check_and_update_lockout(parent, key: str) -> bool:
+    _sync_lockout_state_from_disk(key)
     state = _lockout_state[key]
     now = time.time()
     if now < state["locked_until"]:
@@ -243,6 +265,7 @@ def _check_and_update_lockout(parent, key: str) -> bool:
 
 def _increment_lockout(key: str) -> bool:
     """Increment attempt counter. Returns True if now locked."""
+    _sync_lockout_state_from_disk(key)
     state = _lockout_state[key]
     state["attempts"] = state.get("attempts", 0) + 1
     state["total_attempts"] = state.get("total_attempts", 0) + 1
@@ -262,6 +285,7 @@ def _reset_lockout(key: str):
     state = _lockout_state[key]
     state["attempts"] = 0
     state["locked_until"] = 0.0
+    state["lockout_cycles"] = 0
     _save_lockout_state(_lockout_state)
 
 
@@ -335,8 +359,6 @@ class LoginDialog(tk.Toplevel):
         if _check_and_update_lockout(self, "login"):
             return
 
-        time.sleep(ARTIFICIAL_LOGIN_DELAY)
-
         username = self.username_var.get().strip()
         password = self.password_var.get().strip()
 
@@ -347,6 +369,8 @@ class LoginDialog(tk.Toplevel):
                 parent=self,
             )
             return
+
+        time.sleep(ARTIFICIAL_LOGIN_DELAY)
 
         stored_username_hash = config.get(ADMIN_USERNAME_KEY, "")
         stored_password_hash = config.get(ADMIN_HASH_KEY, "")
@@ -362,6 +386,7 @@ class LoginDialog(tk.Toplevel):
             self.result = True
             self.destroy()
         else:
+            self.password_var.set("")
             locked = _increment_lockout("login")
             if locked:
                 state = _lockout_state["login"]
@@ -387,7 +412,6 @@ class LoginDialog(tk.Toplevel):
                     f"Invalid username or password. Remaining attempts: {remaining}",
                 )
                 messagebox.showerror(_msg("dialog_error", "Hata", "Error"), msg, parent=self)
-                self.password_var.set("")
                 self.username_entry.focus_set()
 
 
@@ -431,6 +455,7 @@ def prompt_for_admin_password(parent) -> bool:
             _reset_lockout("admin")
             return True
 
+        time.sleep(ARTIFICIAL_LOGIN_DELAY)
         locked = _increment_lockout("admin")
         if locked:
             state = _lockout_state["admin"]

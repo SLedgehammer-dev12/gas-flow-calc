@@ -16,17 +16,8 @@ class ResultsPanel(ttk.Frame):
     def setup_ui(self):
         ttk.Label(self, text=t("calculation_results"), style="Header.TLabel").pack(anchor="w", pady=(0, 5))
 
-        # Summary Card (Hesaplama özet kartı)
-        self.widgets['summary_card'] = tk.Frame(self, bg="#e8f5e9", relief="groove", bd=1, height=40)
-        self.widgets['summary_card'].pack(fill="x", pady=(0, 5))
-        self.widgets['summary_card'].pack_propagate(False)
-        self.widgets['summary_label'] = tk.Label(self.widgets['summary_card'], text="", font=(self.app.font_family, 10, "bold"),
-                                       bg="#e8f5e9", fg="#2e7d32", anchor="center")
-        self.widgets['summary_label'].pack(fill="both", expand=True)
-        self.widgets['summary_card'].pack_forget()
-
         # Uyarı Afişi (Sonik sınır uyarıları vs)
-        self.widgets['warning_card'] = tk.Frame(self, bg="#fff3cd", relief="solid", bd=1)
+        self.widgets['warning_card'] = tk.Frame(self, bg="#fff3cd", relief="flat", bd=0, highlightthickness=1)
         self.widgets['warning_label'] = tk.Label(self.widgets['warning_card'], text="", font=(self.app.font_family, 9, "bold"),
                                        bg="#fff3cd", fg="#856404", anchor="center", justify="center", wraplength=360)
         self.widgets['warning_label'].pack(fill="both", expand=True, padx=8, pady=5)
@@ -136,7 +127,7 @@ class ResultsPanel(ttk.Frame):
         self.widgets['tab_text'] = ttk.Frame(self.widgets['res_notebook'])
         self.widgets['res_notebook'].add(self.widgets['tab_text'], text=t("results_report"))
 
-        self.widgets['report_text'] = ScrolledText(self.widgets['tab_text'], width=50, height=40, font=("Consolas", 10))
+        self.widgets['report_text'] = ScrolledText(self.widgets['tab_text'], width=50, height=40, font=("TkFixedFont", 10))
         self.widgets['report_text'].pack(fill="both", expand=True)
 
         # 4. Grafikler Sekmesi
@@ -191,29 +182,10 @@ class ResultsPanel(ttk.Frame):
     def hide_warning(self):
         self.widgets['warning_card'].pack_forget()
 
-    def show_summary(self, message):
-        self.widgets['summary_label'].config(text=message)
-        try:
-            self.widgets['summary_card'].pack(fill="x", pady=(0, 5), before=self.widgets['progress_container'].master)
-        except tk.TclError:
-            self.widgets['summary_card'].pack(fill="x", pady=(0, 5))
-
-    def hide_summary(self):
-        self.widgets['summary_card'].pack_forget()
-
     def set_calculating(self, state):
         self.widgets['is_calculating'] = state
         self.app.is_calculating = state
         self.widgets['progress_canvas'].config(cursor="wait" if state else "")
-
-    def set_progress(self, value, text=None):
-        self.widgets['progress_value'] = value
-        self.app._draw_progress_button(text or f"%{int(value)}", value, idle=(value >= 100))
-
-    def reset_progress(self):
-        self.widgets['progress_value'] = 0
-        self.widgets['is_calculating'] = False
-        self.app._draw_progress_button(t("btn_calculate"), 0, idle=True)
 
     def select_tab(self, tab_name):
         tab_map = {

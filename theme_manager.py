@@ -17,6 +17,7 @@ def initialize_font_family(root=None):
                 break
     except Exception:
         pass
+    return FONT_FAMILY
 
 
 THEMES = {
@@ -133,7 +134,7 @@ class ThemeManager:
                   foreground=[("selected", ACCENT)],
                   font=[("selected", (FONT_FAMILY, 9, "bold"))])
 
-        accent_fg = "#000000" if self.current_theme == "contrast" else "#ffffff"
+        accent_fg = "#000000" if self.current_theme == "contrast" else ("#121214" if self.current_theme == "dark" else "#ffffff")
         style.configure("TButton",
                         font=(FONT_FAMILY, 10),
                         padding=[8, 5],
@@ -286,29 +287,24 @@ class ThemeManager:
                 pass
 
         accent_light = colors.get("accent_light", card)
-        accent = colors.get("accent", txt)
-        if hasattr(self.app, "summary_card"):
-            try:
-                self.app.summary_card.config(bg=accent_light, highlightbackground=accent)
-            except Exception:
-                pass
-        if hasattr(self.app, "summary_label"):
-            try:
-                self.app.summary_label.config(bg=accent_light, fg=accent)
-            except Exception:
-                pass
-
         if hasattr(self.app, "_gas_bar_frame"):
             try:
-                self.app._gas_bar_frame.config(bg=card)
+                self.app._gas_bar_frame.config(bg=accent_light)
             except Exception:
                 pass
         if hasattr(self.app, "_footer_frame"):
             try:
-                footer_bg = colors.get("accent", "#1a237e")
+                footer_bg = "#1a237e" if self.current_theme == "light" else ("#181a24" if self.current_theme == "dark" else "#000000")
+                brand_fg = "#c5cae9" if self.current_theme == "light" else ("#e2e2e9" if self.current_theme == "dark" else "#ffffff")
                 self.app._footer_frame.config(bg=footer_bg)
                 for lbl in getattr(self.app, "_footer_labels", ()):
                     lbl.config(bg=footer_bg)
+                if hasattr(self.app, "_footer_brand_label"):
+                    self.app._footer_brand_label.config(bg=footer_bg, fg=brand_fg)
+                if hasattr(self.app, "footer_model"):
+                    self.app.footer_model.config(bg=footer_bg, fg="#90caf9" if self.current_theme != "contrast" else "#00ffff")
+                if hasattr(self.app, "footer_time"):
+                    self.app.footer_time.config(bg=footer_bg, fg="#b0bec5" if self.current_theme != "contrast" else "#ffffff")
             except Exception:
                 pass
 
@@ -328,6 +324,11 @@ class ThemeManager:
 
         self.setup_styles()
         self.app.refresh_schematic()
+        if hasattr(self.app, "update_gas_total"):
+            try:
+                self.app.update_gas_total()
+            except Exception:
+                pass
 
         if hasattr(self.app, 'charts_container') and getattr(self.app, 'last_result', None):
             try:
@@ -343,4 +344,5 @@ class ThemeManager:
             except Exception as e:
                 self.app.log_message(f"3D gorunum tema guncelleme hatasi: {e}", level="WARNING")
 
-        self.app.log_message(f"Tema '{theme_name}' olarak degistirildi.", level="INFO")
+        from translations import t
+        self.app.log_message(t("theme_switched_log", f"Tema '{theme_name}' olarak degistirildi.").format(theme=theme_name), level="INFO")

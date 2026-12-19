@@ -26,7 +26,7 @@ def _show_scrolled_dialog(parent, title_key, content_key, geometry="700x600"):
     content_frame = ttk.Frame(window)
     content_frame.pack(fill="both", expand=True, padx=15, pady=10)
 
-    text_widget = ScrolledText(content_frame, wrap="word", font=("Consolas", 10),
+    text_widget = ScrolledText(content_frame, wrap="word", font=("TkFixedFont", 10),
                                padx=10, pady=10,
                                bg=colors.get("card", "#fafafa"),
                                fg=colors.get("txt_dark", "#1c2032"),
@@ -37,7 +37,7 @@ def _show_scrolled_dialog(parent, title_key, content_key, geometry="700x600"):
 
     btn_frame = ttk.Frame(window)
     btn_frame.pack(fill="x", padx=15, pady=(5, 15))
-    ttk.Button(btn_frame, text="OK", command=window.destroy, width=10).pack(side="right")
+    ttk.Button(btn_frame, text=t("dialog_ok", "OK"), command=window.destroy, width=10).pack(side="right")
 
     window.transient(parent)
     window.grab_set()

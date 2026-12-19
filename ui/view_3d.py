@@ -64,8 +64,10 @@ def clear_3d_pipeline(container):
 
 def _extract_pipe_od_mm(result, app=None):
     pipe = (result or {}).get("selected_pipe")
-    if isinstance(pipe, dict) and pipe.get("OD_mm"):
-        return float(pipe["OD_mm"])
+    if isinstance(pipe, dict) and pipe.get("OD_mm") is not None:
+        od_val = safe_number(pipe.get("OD_mm"), None)
+        if od_val and od_val > 0:
+            return od_val
 
     if app is not None:
         snap = getattr(app, "_active_ui_state", None)
@@ -107,22 +109,26 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
     if n == 0:
         return None, None
     if n == 1:
-        dist = [dist[0], dist[0] + 1.0]
-        press = [press[0], press[0]]
-        vel = [vel[0], vel[0]]
+        x_arr = np.linspace(dist[0], dist[0] + 1.0, 21)
+        p_arr = np.full(21, press[0], dtype=float)
+        v_arr = np.full(21, vel[0], dtype=float)
     else:
         dist, press, vel = dist[:n], press[:n], vel[:n]
-
-    # Resample short profiles to at least 20 axial segments so gradients render smoothly without dropping outlet values
-    x_raw = np.array(dist, dtype=float)
-    p_raw = np.array(press, dtype=float)
-    v_raw = np.array(vel, dtype=float)
-    if len(x_raw) < 20 and x_raw[-1] > x_raw[0]:
-        x_arr = np.linspace(x_raw[0], x_raw[-1], 21)
-        p_arr = np.interp(x_arr, x_raw, p_raw)
-        v_arr = np.interp(x_arr, x_raw, v_raw)
-    else:
-        x_arr, p_arr, v_arr = x_raw, p_raw, v_raw
+        x_raw = np.array(dist, dtype=float)
+        p_raw = np.array(press, dtype=float)
+        v_raw = np.array(vel, dtype=float)
+        if x_raw[-1] <= x_raw[0]:
+            # Zero-span axial profile (e.g., L=0): expand onto synthetic display span [x0, x0+1]
+            x_arr = np.linspace(x_raw[0], x_raw[0] + 1.0, 21)
+            p_arr = np.linspace(p_raw[0], p_raw[-1], 21)
+            v_arr = np.linspace(v_raw[0], v_raw[-1], 21)
+        elif len(x_raw) < 20:
+            # Resample short profiles to at least 20 axial segments so gradients render smoothly
+            x_arr = np.linspace(x_raw[0], x_raw[-1], 21)
+            p_arr = np.interp(x_arr, x_raw, p_raw)
+            v_arr = np.interp(x_arr, x_raw, v_raw)
+        else:
+            x_arr, p_arr, v_arr = x_raw, p_raw, v_raw
 
     colors = resolve_colors(theme)
     bg_color = colors["bg"]
@@ -145,7 +151,7 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
     val_grid = np.tile(seg_vals, (len(theta) - 1, 1))
     vmin, vmax = float(np.min(values)), float(np.max(values))
     if abs(vmax - vmin) < 1e-9:
-        vmin -= 0.5
+        vmin = max(0.0, vmin - 0.5)
         vmax += 0.5
 
     cmap_name = "coolwarm_r" if metric == "pressure" else "plasma"
@@ -186,8 +192,10 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
         trans_m = phase_info.get("transition_to_two_phase_m")
     if trans_m is not None and x_arr[0] <= trans_m <= x_arr[-1]:
         ax.plot(np.full_like(theta, float(trans_m)), fy * 1.05, fz * 1.05, color="#ff5252", linewidth=2.2, linestyle="--")
+        label_x = float(trans_m) + (0.04 * max(1.0, float(x_arr[-1] - x_arr[0])) if abs(trans_m - x_arr[0]) < 1e-6 else 0.0)
+        ax.text(label_x, radius_mm * 1.15, radius_mm * 1.25, f"{float(trans_m):.1f} m", color="#ff5252", fontsize=7, fontweight="bold")
 
-    # Scale-invariant 3D flow arrow above pipe
+    # Scale-invariant 3D flow arrow above pipe (both X-Y and X-Z barbs for Side/Top views)
     span_x = max(1.0, float(x_arr[-1] - x_arr[0]))
     arrow_z = radius_mm * 1.60
     ax_start = x_arr[0] + 0.18 * span_x
@@ -197,6 +205,8 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
     ax.plot([ax_start, ax_end], [0.0, 0.0], [arrow_z, arrow_z], color=accent, linewidth=2.2)
     ax.plot([ax_end - head_dx, ax_end], [head_dy, 0.0], [arrow_z, arrow_z], color=accent, linewidth=2.2)
     ax.plot([ax_end - head_dx, ax_end], [-head_dy, 0.0], [arrow_z, arrow_z], color=accent, linewidth=2.2)
+    ax.plot([ax_end - head_dx, ax_end], [0.0, 0.0], [arrow_z + head_dy, arrow_z], color=accent, linewidth=2.2)
+    ax.plot([ax_end - head_dx, ax_end], [0.0, 0.0], [arrow_z - head_dy, arrow_z], color=accent, linewidth=2.2)
 
     # Inlet / Outlet 3D annotations offset in Y/Z with background box so Top View never occludes text
     inlet_lbl = f"{t('view3d_inlet')}\n{p_arr[0]:.2f} bar\n{v_arr[0]:.1f} m/s"
@@ -241,6 +251,7 @@ def build_3d_pipeline_figure(result, metric="pressure", theme="light", app=None,
         try:
             axis.pane.set_facecolor(card_color)
             axis.pane.set_edgecolor(grid_color)
+            axis.line.set_color(grid_color)
             axis._axinfo["grid"]["color"] = grid_color
         except Exception:
             pass
@@ -272,12 +283,17 @@ def show_3d_pipeline(container, result, app=None, metric=None):
     active_metric = metric or getattr(container, "_view3d_metric", "pressure")
     container._view3d_metric = active_metric
 
-    # Top control bar: Metric toggle + Camera presets
+    fig, ax = build_3d_pipeline_figure(result, metric=active_metric, theme=theme, app=app, elev=elev, azim=azim)
+    if fig is None:
+        ttk.Label(container, text=t("view3d_no_data"), style="Hint.TLabel").pack(expand=True)
+        return
+
+    # Top control bar: Metric toggle + Camera presets (packed cleanly in 2 rows if needed)
     ctrl = ttk.Frame(container)
     ctrl.pack(fill="x", padx=4, pady=(2, 4))
 
-    ttk.Label(ctrl, text=t("view3d_color_by")).pack(side="left", padx=(2, 6))
-    metric_var = tk.StringVar(value=active_metric)
+    ttk.Label(ctrl, text=t("view3d_color_by")).pack(side="left", padx=(2, 4))
+    metric_var = tk.StringVar(master=container, value=active_metric)
 
     def _on_metric_change():
         show_3d_pipeline(container, result, app=app, metric=metric_var.get())
@@ -285,30 +301,14 @@ def show_3d_pipeline(container, result, app=None, metric=None):
     ttk.Radiobutton(
         ctrl, text=t("view3d_metric_pressure"), variable=metric_var,
         value="pressure", command=_on_metric_change,
-    ).pack(side="left", padx=4)
+    ).pack(side="left", padx=2)
     ttk.Radiobutton(
         ctrl, text=t("view3d_metric_velocity"), variable=metric_var,
         value="velocity", command=_on_metric_change,
-    ).pack(side="left", padx=4)
-
-    fig, ax = build_3d_pipeline_figure(result, metric=active_metric, theme=theme, app=app, elev=elev, azim=azim)
-    if fig is None:
-        ttk.Label(container, text=t("view3d_no_data"), style="Hint.TLabel").pack(expand=True)
-        return
+    ).pack(side="left", padx=2)
 
     try:
         canvas = FigureCanvasTkAgg(fig, master=container)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill="both", expand=True)
-
-        def _set_cam(new_elev, new_azim):
-            ax.view_init(elev=new_elev, azim=new_azim)
-            canvas.draw_idle()
-
-        ttk.Button(ctrl, text=t("view3d_cam_top"), width=8, command=lambda: _set_cam(88, -90)).pack(side="right", padx=2)
-        ttk.Button(ctrl, text=t("view3d_cam_side"), width=8, command=lambda: _set_cam(5, -90)).pack(side="right", padx=2)
-        ttk.Button(ctrl, text=t("view3d_cam_iso"), width=10, command=lambda: _set_cam(24, -58)).pack(side="right", padx=2)
-
         try:
             toolbar = NavigationToolbar2Tk(canvas, container, pack_toolbar=False)
             toolbar.update()
@@ -316,10 +316,22 @@ def show_3d_pipeline(container, result, app=None, metric=None):
             toolbar.pack(side="bottom", fill="x")
         except Exception:
             pass
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True)
+
+        def _set_cam(new_elev, new_azim):
+            ax.view_init(elev=new_elev, azim=new_azim)
+            canvas.draw_idle()
+
+        ttk.Button(ctrl, text=t("view3d_cam_top"), command=lambda: _set_cam(88, -90)).pack(side="right", padx=2)
+        ttk.Button(ctrl, text=t("view3d_cam_side"), command=lambda: _set_cam(5, -90)).pack(side="right", padx=2)
+        ttk.Button(ctrl, text=t("view3d_cam_iso"), command=lambda: _set_cam(24, -58)).pack(side="right", padx=2)
 
         container._active_3d_fig = fig
         container._active_3d_ax = ax
     except Exception as e:
         fig.clear()
+        _cleanup_container(container)
+        ttk.Label(container, text=t("view3d_no_data"), style="Hint.TLabel").pack(expand=True)
         if app:
             app.log_message(f"3D gorunum canvas hatasi: {e}", level="ERROR")

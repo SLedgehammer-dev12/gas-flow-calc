@@ -5,15 +5,17 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 import base64
 from datetime import datetime
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from app_paths import load_config, save_config
+from app_paths import get_app_data_dir, load_config, save_config
+from translations import t
 
 
 try:
@@ -37,6 +39,7 @@ _ALLOWED_GITHUB_HOSTS = {
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 _MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
+_MAX_REDIRECTS = 5
 
 
 class _SafeRedirectHandler(HTTPRedirectHandler):
@@ -62,7 +65,7 @@ urlopen = _safe_urlopen
 DEFAULT_CONFIG = {
     "repo": "SLedgehammer-dev12/gas-flow-calc",
     "private_repo": False,
-    "asset_name_regex": r"(gas[\s._-]*flow[\s._-]*calc).*\.(exe|zip)$",
+    "asset_name_regex": r"(gas[\s._-]*flow[\s._-]*calc).*\.(dmg|exe|zip)$",
     "update_mode": "releases",
     "branch": "main",
     "version_source_path": "",
@@ -70,6 +73,7 @@ DEFAULT_CONFIG = {
     "app_subdir_in_zip": "",
     "exclude_on_apply": ["config.json", "__pycache__", ".git", "_backups"],
     "github_token": "",
+    "require_sha256": True,
 }
 
 
@@ -129,6 +133,24 @@ def _parse_sha256_from_body(body: str) -> str | None:
     return None
 
 
+def _parse_sha256sums_text(content: str, asset_name: str) -> str | None:
+    if not content or not asset_name:
+        return None
+    target_base = os.path.basename(asset_name)
+    ci_match = None
+    for line in content.splitlines():
+        m = re.match(r"^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$", line)
+        if not m:
+            continue
+        digest = m.group(1).lower()
+        entry_base = os.path.basename(m.group(2).strip().replace("\\", "/"))
+        if entry_base == target_base:
+            return digest
+        if ci_match is None and entry_base.lower() == target_base.lower():
+            ci_match = digest
+    return ci_match
+
+
 try:
     import win32crypt
     _DPAPI_AVAILABLE = True
@@ -137,7 +159,8 @@ except ImportError:
 
 TOKEN_OBFUSCATION_KEY = 0xA3
 
-_FERNET_KEY = None
+_FERNET_KEYS_BY_PATH = {}
+_LEGACY_FERNET_KEY = None
 
 
 def _get_machine_seed() -> bytes:
@@ -146,21 +169,63 @@ def _get_machine_seed() -> bytes:
     return f"{host}::{user}::GasFlowCalc".encode("utf-8")
 
 
-def _get_fernet_key() -> bytes | None:
-    global _FERNET_KEY
-    if _FERNET_KEY is not None:
-        return _FERNET_KEY
-    if _DPAPI_AVAILABLE:
-        return None
+def _get_legacy_fernet_key() -> bytes | None:
+    global _LEGACY_FERNET_KEY
+    if _LEGACY_FERNET_KEY is not None:
+        return _LEGACY_FERNET_KEY
     try:
-        from cryptography.fernet import Fernet
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
         seed = _get_machine_seed()
         kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=b"GasFlowCalc-Fernet-v1", iterations=200_000)
         key = base64.urlsafe_b64encode(kdf.derive(seed))
-        _FERNET_KEY = key
+        _LEGACY_FERNET_KEY = key
+        return key
+    except Exception:
+        return None
+
+
+def _get_fernet_key() -> bytes | None:
+    try:
+        from cryptography.fernet import Fernet
+
+        key_path = os.path.join(get_app_data_dir(), ".token_key")
+        norm_path = os.path.normcase(os.path.abspath(key_path))
+        cached = _FERNET_KEYS_BY_PATH.get(norm_path)
+        if cached is not None:
+            return cached
+
+        if os.path.isfile(key_path):
+            with open(key_path, "rb") as kf:
+                raw_key = kf.read().strip()
+            Fernet(raw_key)  # validate format
+            _FERNET_KEYS_BY_PATH[norm_path] = raw_key
+            return raw_key
+
+        key = Fernet.generate_key()
+        os.makedirs(os.path.dirname(key_path), exist_ok=True)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=os.path.dirname(key_path), prefix=".token_key_", delete=False
+            ) as tmp:
+                tmp_path = tmp.name
+                tmp.write(key)
+            if os.name == "posix":
+                try:
+                    os.chmod(tmp_path, 0o600)
+                except OSError:
+                    pass
+            os.replace(tmp_path, key_path)
+        except Exception:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            return None
+        _FERNET_KEYS_BY_PATH[norm_path] = key
         return key
     except Exception:
         return None
@@ -203,6 +268,8 @@ def _obfuscate_token(token: str) -> str:
 def _deobfuscate_token(obfuscated: str) -> str:
     if not obfuscated:
         return ""
+    if isinstance(obfuscated, str) and obfuscated.startswith(("ghp_", "github_pat_")):
+        return obfuscated
     if _DPAPI_AVAILABLE:
         try:
             blob = bytes.fromhex(obfuscated)
@@ -210,13 +277,13 @@ def _deobfuscate_token(obfuscated: str) -> str:
             return desc[1].decode("utf-8")
         except Exception:
             pass
-    fernet_key = _get_fernet_key()
-    if fernet_key is not None:
+    for key in (_get_fernet_key(), _get_legacy_fernet_key()):
+        if key is None:
+            continue
         try:
-            from cryptography.fernet import InvalidToken
+            from cryptography.fernet import Fernet, InvalidToken
             try:
-                from cryptography.fernet import Fernet
-                f = Fernet(fernet_key)
+                f = Fernet(key)
                 return f.decrypt(obfuscated.encode("utf-8")).decode("utf-8")
             except (InvalidToken, Exception):
                 pass
@@ -242,7 +309,7 @@ class Updater:
         self.log = log_callback or (lambda msg, level="INFO": None)
         self.config = _load_config(self.log)
         self.repo = self.config.get("repo", "")
-        if self.repo and not _REPO_RE.match(self.repo):
+        if self.repo and (not _REPO_RE.match(self.repo) or any(seg in ("", ".", "..") for seg in self.repo.split("/"))):
             raise ValueError(f"Gecersiz repo yapilandirmasi: {self.repo}")
         self.asset_name_regex = self.config.get("asset_name_regex", r"\.zip$")
         self.private_repo = bool(self.config.get("private_repo", False))
@@ -254,20 +321,35 @@ class Updater:
         self.version_regex = self.config.get("version_regex", r'APP_VERSION\s*=\s*"(\d+\.\d+\.\d+)"')
         self.app_subdir_in_zip = self.config.get("app_subdir_in_zip", "")
         self.exclude_on_apply = set(self.config.get("exclude_on_apply", []))
-        self.github_token = self.config.get("github_token") or ""
-        if self.github_token:
-            self.github_token = _deobfuscate_token(self.github_token)
+        raw_token = self.config.get("github_token") or ""
+        if isinstance(raw_token, str) and raw_token.startswith(("ghp_", "github_pat_")):
+            self.github_token = raw_token
+            encrypted = _obfuscate_token(raw_token)
+            if encrypted and encrypted != raw_token:
+                self.config["github_token"] = encrypted
+                try:
+                    save_config(self.config)
+                except Exception:
+                    pass
+        else:
+            self.github_token = _deobfuscate_token(raw_token) if raw_token else ""
         if not self.github_token:
             self.github_token = os.environ.get("GITHUB_TOKEN") or ""
         self.last_update_info = None
 
     @staticmethod
     def _validate_github_url(url: str) -> str:
-        if not url or not isinstance(url, str) or any(ch in url for ch in ("\r", "\n", "\x00")):
+        if not url or not isinstance(url, str) or any(ch in url for ch in ("\r", "\n", "\x00", "\\")):
             raise RuntimeError(f"Guvenlik: Gecersiz guncelleme URL'si: {url}")
         parsed = urlparse(url.strip())
         host = (parsed.hostname or "").lower()
-        if parsed.scheme.lower() != "https" or host not in _ALLOWED_GITHUB_HOSTS:
+        if (
+            parsed.scheme.lower() != "https"
+            or parsed.username
+            or parsed.password
+            or parsed.port not in (None, 443)
+            or host not in _ALLOWED_GITHUB_HOSTS
+        ):
             raise RuntimeError(f"Guvenlik: Izin verilmeyen guncelleme URL'si: {url}")
         return url.strip()
 
@@ -359,46 +441,109 @@ class Updater:
         env["GFC_AUTH_HEADER"] = auth_val
         return env
 
+    def _advance_redirect(self, current_url: str, headers: dict, location: str) -> tuple[str, dict]:
+        next_url = self._validate_github_url(urljoin(current_url, location.strip()))
+        old_host = (urlparse(current_url).hostname or "").lower()
+        new_host = (urlparse(next_url).hostname or "").lower()
+        next_headers = dict(headers)
+        if old_host != new_host:
+            for k in list(next_headers.keys()):
+                if k.lower() == "authorization":
+                    del next_headers[k]
+        return next_url, next_headers
+
+    @staticmethod
+    def _parse_curl_redirect(header_text: str) -> str | None:
+        if not header_text:
+            return None
+        blocks = re.split(r"\r?\n\r?\n", header_text.strip())
+        last_block = blocks[-1] if blocks else header_text
+        lines = [ln.strip() for ln in last_block.splitlines() if ln.strip()]
+        if not lines:
+            return None
+        status_match = re.match(r"^HTTP/\S+\s+(\d{3})", lines[0])
+        if not status_match or int(status_match.group(1)) not in (301, 302, 303, 307, 308):
+            return None
+        for ln in lines[1:]:
+            if ln.lower().startswith("location:"):
+                return ln.split(":", 1)[1].strip()
+        return None
+
     def _powershell_fetch_text(self, url: str, headers: dict, timeout: int):
-        url = self._validate_github_url(url)
-        command = (
-            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
-            "$ProgressPreference='SilentlyContinue'; "
-            f"$headers={self._powershell_headers(headers)}; "
-            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
-            f"$response=Invoke-WebRequest -Uri {self._ps_quote(url)} "
-            f"-Headers $headers -TimeoutSec {int(timeout)}; "
-            "$response.Content"
-        )
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", command],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=self._powershell_env(headers),
-            timeout=max(30, int(timeout) + 15),
-            check=True,
-        )
-        return result.stdout
+        current_url = self._validate_github_url(url)
+        current_headers = dict(headers)
+        for _ in range(_MAX_REDIRECTS + 1):
+            command = (
+                "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+                "$ProgressPreference='SilentlyContinue'; "
+                f"$headers={self._powershell_headers(current_headers)}; "
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+                "try { "
+                f"$response=Invoke-WebRequest -Uri {self._ps_quote(current_url)} "
+                f"-Headers $headers -TimeoutSec {int(timeout)} -MaximumRedirection 0; "
+                "$status=[int]$response.StatusCode; "
+                "if ($status -ge 300 -and $status -lt 400 -and $response.Headers['Location']) { "
+                "'__GFC_REDIRECT__:' + $response.Headers['Location'] "
+                "} else { $response.Content } "
+                "} catch { "
+                "$resp=$_.Exception.Response; "
+                "if ($resp -ne $null -and [int]$resp.StatusCode -ge 300 -and [int]$resp.StatusCode -lt 400 -and $resp.Headers['Location']) { "
+                "'__GFC_REDIRECT__:' + $resp.Headers['Location'] "
+                "} else { throw } }"
+            )
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", command],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=self._powershell_env(current_headers),
+                timeout=max(30, int(timeout) + 15),
+                check=True,
+            )
+            out = result.stdout
+            if out.startswith("__GFC_REDIRECT__:"):
+                location = out.split(":", 1)[1].strip()
+                current_url, current_headers = self._advance_redirect(current_url, current_headers, location)
+                continue
+            return out
+        raise RuntimeError("Cok fazla HTTPS yonlendirmesi (PowerShell).")
 
     def _powershell_download_to_path(self, url: str, headers: dict, destination_path: str, timeout: int):
-        url = self._validate_github_url(url)
-        command = (
-            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
-            "$ProgressPreference='SilentlyContinue'; "
-            f"$headers={self._powershell_headers(headers)}; "
-            f"Invoke-WebRequest -Uri {self._ps_quote(url)} "
-            f"-Headers $headers -TimeoutSec {int(timeout)} -OutFile {self._ps_quote(destination_path)}"
-        )
-        subprocess.run(
-            ["powershell", "-NoProfile", "-Command", command],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=self._powershell_env(headers),
-            timeout=max(60, int(timeout) + 30),
-            check=True,
-        )
+        current_url = self._validate_github_url(url)
+        current_headers = dict(headers)
+        for _ in range(_MAX_REDIRECTS + 1):
+            command = (
+                "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+                "$ProgressPreference='SilentlyContinue'; "
+                f"$headers={self._powershell_headers(current_headers)}; "
+                "try { "
+                f"$r=Invoke-WebRequest -Uri {self._ps_quote(current_url)} "
+                f"-Headers $headers -TimeoutSec {int(timeout)} -MaximumRedirection 0 -OutFile {self._ps_quote(destination_path)} -PassThru; "
+                "if ($r -ne $null -and [int]$r.StatusCode -ge 300 -and [int]$r.StatusCode -lt 400 -and $r.Headers['Location']) { "
+                "'__GFC_REDIRECT__:' + $r.Headers['Location'] "
+                "} "
+                "} catch { "
+                "$resp=$_.Exception.Response; "
+                "if ($resp -ne $null -and [int]$resp.StatusCode -ge 300 -and [int]$resp.StatusCode -lt 400 -and $resp.Headers['Location']) { "
+                "'__GFC_REDIRECT__:' + $resp.Headers['Location'] "
+                "} else { throw } }"
+            )
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", command],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=self._powershell_env(current_headers),
+                timeout=max(60, int(timeout) + 30),
+                check=True,
+            )
+            out = (result.stdout or "").strip()
+            if out.startswith("__GFC_REDIRECT__:"):
+                location = out.split(":", 1)[1].strip()
+                current_url, current_headers = self._advance_redirect(current_url, current_headers, location)
+                continue
+            return
+        raise RuntimeError("Cok fazla HTTPS yonlendirmesi (PowerShell).")
 
     @staticmethod
     def _curl_stdin_config(headers: dict) -> str:
@@ -409,48 +554,89 @@ class Updater:
         return "\n".join(lines) + ("\n" if lines else "")
 
     def _curl_fetch_text(self, url: str, timeout: int, headers: dict | None = None):
-        url = self._validate_github_url(url)
-        if headers is None:
-            headers = self._headers()
-        command = [
-            "curl", "--silent", "--show-error", "--fail",
-            "--proto", "=https", "--tlsv1.2",
-            "--max-time", str(int(timeout)),
-            "--config", "-",
-            "--", url,
-        ]
-        result = subprocess.run(
-            command,
-            input=self._curl_stdin_config(headers),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=max(30, int(timeout) + 15),
-            check=True,
-        )
-        return result.stdout
+        current_url = self._validate_github_url(url)
+        current_headers = dict(self._headers() if headers is None else headers)
+        for _ in range(_MAX_REDIRECTS + 1):
+            hdr_file = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", prefix=".curl_hdr_", delete=False) as tf:
+                    hdr_file = tf.name
+                command = [
+                    "curl", "--silent", "--show-error", "--fail",
+                    "--proto", "=https", "--tlsv1.2",
+                    "--max-time", str(int(timeout)),
+                    "--dump-header", hdr_file,
+                    "--config", "-",
+                    "--", current_url,
+                ]
+                result = subprocess.run(
+                    command,
+                    input=self._curl_stdin_config(current_headers),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=max(30, int(timeout) + 15),
+                    check=True,
+                )
+                header_text = ""
+                if hdr_file and os.path.exists(hdr_file):
+                    with open(hdr_file, "r", encoding="utf-8", errors="ignore") as hf:
+                        header_text = hf.read()
+                location = self._parse_curl_redirect(header_text)
+                if location:
+                    current_url, current_headers = self._advance_redirect(current_url, current_headers, location)
+                    continue
+                return result.stdout
+            finally:
+                if hdr_file and os.path.exists(hdr_file):
+                    try:
+                        os.remove(hdr_file)
+                    except OSError:
+                        pass
+        raise RuntimeError("Cok fazla HTTPS yonlendirmesi (curl).")
 
     def _curl_download_to_path(self, url: str, destination_path: str, timeout: int, headers: dict | None = None):
-        url = self._validate_github_url(url)
-        if headers is None:
-            headers = self._headers()
-        command = [
-            "curl", "--silent", "--show-error", "--fail",
-            "--proto", "=https", "--tlsv1.2",
-            "--max-time", str(int(timeout)),
-            "--config", "-",
-            "--output", destination_path,
-            "--", url,
-        ]
-        subprocess.run(
-            command,
-            input=self._curl_stdin_config(headers),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=max(60, int(timeout) + 30),
-            check=True,
-        )
+        current_url = self._validate_github_url(url)
+        current_headers = dict(self._headers() if headers is None else headers)
+        for _ in range(_MAX_REDIRECTS + 1):
+            hdr_file = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", prefix=".curl_hdr_", delete=False) as tf:
+                    hdr_file = tf.name
+                command = [
+                    "curl", "--silent", "--show-error", "--fail",
+                    "--proto", "=https", "--tlsv1.2",
+                    "--max-time", str(int(timeout)),
+                    "--dump-header", hdr_file,
+                    "--config", "-",
+                    "--output", destination_path,
+                    "--", current_url,
+                ]
+                subprocess.run(
+                    command,
+                    input=self._curl_stdin_config(current_headers),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=max(60, int(timeout) + 30),
+                    check=True,
+                )
+                header_text = ""
+                if hdr_file and os.path.exists(hdr_file):
+                    with open(hdr_file, "r", encoding="utf-8", errors="ignore") as hf:
+                        header_text = hf.read()
+                location = self._parse_curl_redirect(header_text)
+                if location:
+                    current_url, current_headers = self._advance_redirect(current_url, current_headers, location)
+                    continue
+                return
+            finally:
+                if hdr_file and os.path.exists(hdr_file):
+                    try:
+                        os.remove(hdr_file)
+                    except OSError:
+                        pass
+        raise RuntimeError("Cok fazla HTTPS yonlendirmesi (curl).")
 
     def _curl_available(self):
         try:
@@ -506,8 +692,12 @@ class Updater:
             raise
 
     def _default_download_path(self, file_name: str):
-        tmp_dir = os.path.join(tempfile.gettempdir(), "gas_flow_calc_updates")
-        os.makedirs(tmp_dir, exist_ok=True)
+        tmp_dir = tempfile.mkdtemp(prefix="gas_flow_calc_updates_")
+        if os.name == "posix":
+            try:
+                os.chmod(tmp_dir, 0o700)
+            except OSError:
+                pass
         safe_name = os.path.basename(file_name) or "update.bin"
         return os.path.join(tmp_dir, safe_name)
 
@@ -520,13 +710,53 @@ class Updater:
 
         def sort_key(asset):
             name = asset.get("name", "").lower()
-            if name.endswith(".exe"):
-                return (0, name)
-            if name.endswith(".zip"):
-                return (1, name)
-            return (2, name)
+            if sys.platform == "darwin":
+                if name.endswith(".dmg"):
+                    return (0, name)
+                if name.endswith(".zip"):
+                    return (1, name)
+                if name.endswith(".exe"):
+                    return (2, name)
+            elif sys.platform == "win32":
+                if name.endswith(".exe"):
+                    return (0, name)
+                if name.endswith(".zip"):
+                    return (1, name)
+                if name.endswith(".dmg"):
+                    return (2, name)
+            else:
+                if name.endswith(".zip"):
+                    return (0, name)
+                if name.endswith(".exe"):
+                    return (1, name)
+                if name.endswith(".dmg"):
+                    return (2, name)
+            return (3, name)
 
         return sorted(candidates, key=sort_key)[0]
+
+    def _resolve_expected_sha256(self, assets, chosen_asset, body=""):
+        if chosen_asset and chosen_asset.get("name") and assets:
+            chosen_name = chosen_asset["name"]
+            sum_assets = [
+                a for a in assets
+                if re.match(r"^SHA256SUMS.*\.txt$", a.get("name", ""), re.IGNORECASE)
+                and a.get("browser_download_url")
+            ]
+            # Prefer platform-specific checksum manifest first
+            preferred_suffix = "_MAC" if sys.platform == "darwin" else ("_WIN" if sys.platform == "win32" else "")
+            sum_assets.sort(
+                key=lambda a: (0 if preferred_suffix and preferred_suffix in a.get("name", "").upper() else 1, a.get("name", ""))
+            )
+            for sum_asset in sum_assets:
+                try:
+                    content = self._read_url_text(sum_asset["browser_download_url"], accept=None, timeout=10)
+                    digest = _parse_sha256sums_text(content, chosen_name)
+                    if digest:
+                        return digest
+                except Exception as exc:
+                    self.log(f"SHA256SUMS okunamadi ({sum_asset.get('name')}): {exc}", level="WARNING")
+        return _parse_sha256_from_body(body)
 
     def check_for_update(self, current_version: str):
         if not self.repo:
@@ -599,6 +829,13 @@ class Updater:
         chosen = self._get_selected_release_asset(info.get("assets", []))
         if not chosen:
             return None
+        chosen = dict(chosen)
+        if not chosen.get("expected_sha256"):
+            expected = self._resolve_expected_sha256(
+                info.get("assets", []), chosen, info.get("body", "")
+            )
+            if expected:
+                chosen["expected_sha256"] = expected
         return chosen
 
     def download_latest_asset(self, destination_path=None):
@@ -617,8 +854,14 @@ class Updater:
 
         expected_size = asset_info.get("size")
         content_type = asset_info.get("content_type", "")
-        if self.last_update_info and self.last_update_info.get("expected_sha256"):
-            asset_info["expected_sha256"] = self.last_update_info["expected_sha256"]
+        if not asset_info.get("expected_sha256") and self.last_update_info:
+            expected = self._resolve_expected_sha256(
+                self.last_update_info.get("assets", []),
+                asset_info,
+                self.last_update_info.get("body", ""),
+            )
+            if expected:
+                asset_info["expected_sha256"] = expected
 
         self.log(f"Indirme basliyor: {file_name}")
         file_path = destination_path or self._default_download_path(file_name)
@@ -738,7 +981,7 @@ class Updater:
             )
         if not expected:
             self.log("Uyari: Release aciklamasinda SHA256 ozeti bulunamadi.", level="WARNING")
-            if self.config.get("require_sha256", False):
+            if self.config.get("require_sha256", True):
                 try:
                     os.remove(file_path)
                 except OSError:
@@ -747,6 +990,13 @@ class Updater:
         return computed
 
     def apply_update_from_zip(self, zip_path: str, target_dir: str):
+        if getattr(sys, "frozen", False):
+            raise RuntimeError(
+                t(
+                    "update_frozen_zip_blocked",
+                    "Paketlenmis (.exe / .app) surumde ZIP guncellemesi uygulanamaz; lutfen yukleyiciyi kullanin.",
+                )
+            )
         if not os.path.isfile(zip_path):
             raise RuntimeError(f"Zip dosyasi bulunamadi: {zip_path}")
         if not os.path.isdir(target_dir):
@@ -755,6 +1005,11 @@ class Updater:
         self.log(f"Guncelleme uygulaniyor: {zip_path}")
 
         tmp_root = tempfile.mkdtemp(prefix="gas_flow_calc_update_")
+        if os.name == "posix":
+            try:
+                os.chmod(tmp_root, 0o700)
+            except OSError:
+                pass
         tmp_root_abs = os.path.abspath(tmp_root)
 
         try:
@@ -817,7 +1072,7 @@ class Updater:
             def ignore_patterns(_src, names):
                 return {name for name in names if name in self.exclude_on_apply}
 
-            shutil.copytree(target_dir, backup_dir, ignore=ignore_patterns)
+            shutil.copytree(target_dir, backup_dir, ignore=ignore_patterns, symlinks=True)
             try:
                 self._copy_over(source_dir, target_dir)
             except Exception as e:

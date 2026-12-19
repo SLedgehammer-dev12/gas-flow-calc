@@ -67,17 +67,25 @@ class GasPanel(ttk.LabelFrame):
             "<Configure>",
             lambda e: self.widgets['gas_list_canvas'].configure(
                 scrollregion=self.widgets['gas_list_canvas'].bbox("all")))
-        self.widgets['gas_list_canvas'].create_window(
+        self._gas_list_win_id = self.widgets['gas_list_canvas'].create_window(
             (0, 0), window=self.widgets['gas_list_inner'], anchor="nw")
         self.widgets['gas_list_canvas'].configure(
             yscrollcommand=scrollbar.set)
+        self.widgets['gas_list_canvas'].bind(
+            "<Configure>",
+            lambda e: self.widgets['gas_list_canvas'].itemconfigure(self._gas_list_win_id, width=e.width),
+        )
 
         self.widgets['gas_list_canvas'].pack(side="left", fill="x", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        self._on_mousewheel = lambda event: self.widgets['gas_list_canvas'].yview_scroll(
-            -1 * (event.delta // 120) if abs(event.delta) >= 120 else (-1 if event.delta > 0 else 1), "units"
-        )
+        def _mw(event):
+            if event.delta == 0:
+                return
+            delta = -1 * (event.delta // 120) if abs(event.delta) >= 120 else (-1 if event.delta > 0 else 1)
+            self.widgets['gas_list_canvas'].yview_scroll(delta, "units")
+
+        self._on_mousewheel = _mw
         self._bind_mousewheel(self.widgets['gas_list_canvas'])
         self._bind_mousewheel(self.widgets['gas_list_inner'])
 
@@ -96,7 +104,7 @@ class GasPanel(ttk.LabelFrame):
         ttk.Separator(bottom, orient="vertical").pack(
             side="left", fill="y", padx=8)
 
-        ttk.Label(bottom, text=t("gas_total") + ":").pack(side="left")
+        ttk.Label(bottom, text=t("gas_total")).pack(side="left")
         self.widgets['gas_total_label'] = tk.Label(
             bottom, text="0.00 %",
             font=(self.app.font_family, 10, "bold"),
@@ -117,6 +125,7 @@ class GasPanel(ttk.LabelFrame):
         self.widgets['gas_total_bar'] = tk.Frame(bar_frame, bg="#43a047", height=8)
         self.widgets['gas_total_bar'].place(x=0, y=0, relheight=1.0, width=0)
         self.widgets['_gas_bar_frame'] = bar_frame
+        bar_frame.bind("<Configure>", lambda e: self.update_gas_total())
 
     def _bind_mousewheel(self, widget):
         widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
@@ -168,15 +177,21 @@ class GasPanel(ttk.LabelFrame):
         self.update_gas_total()
 
     def update_gas_total(self, *args):
+        import math
         from ui.widgets import ValidationHelper
         total = 0.0
+        has_negative = False
         for var in self.app.gas_components.values():
             try:
                 val_str = var.get()
                 normalized = ValidationHelper.normalize_number(val_str)
                 if normalized:
                     val = float(normalized)
-                    total += val
+                    if math.isfinite(val):
+                        if val < 0:
+                            has_negative = True
+                        elif val > 0:
+                            total += val
             except (ValueError, AttributeError, tk.TclError):
                 pass
 
@@ -185,12 +200,12 @@ class GasPanel(ttk.LabelFrame):
         try:
             bar_w = self.app.gas_total_bar.master.winfo_width()
             if bar_w > 2:
-                fill_px = int(min(1.0, total / 100.0) * bar_w)
+                fill_px = int(min(1.0, max(0.0, total / 100.0)) * bar_w)
                 self.app.gas_total_bar.place(x=0, y=0, relheight=1.0, width=fill_px)
-                if abs(total - 100.0) <= 0.01:
-                    self.app.gas_total_bar.config(bg="#2e7d32")
-                elif total > 100:
+                if has_negative or total > 100:
                     self.app.gas_total_bar.config(bg="#c62828")
+                elif abs(total - 100.0) <= 0.01:
+                    self.app.gas_total_bar.config(bg="#2e7d32")
                 else:
                     self.app.gas_total_bar.config(bg="#43a047")
         except Exception:
@@ -199,9 +214,13 @@ class GasPanel(ttk.LabelFrame):
         colors = getattr(self.app, "_colors", None) or {}
         succ_fg = colors.get("success", "#2e7d32")
         warn_fg = colors.get("warn", "#e65100")
+        err_fg = colors.get("err", "#c62828")
         idle_fg = colors.get("txt_light", "#666666")
         tolerance = 0.01
-        if abs(total - 100.0) <= tolerance:
+        if has_negative:
+            self.app.gas_total_label.config(fg=err_fg)
+            self.app.gas_status_label.config(text="⚠", fg=err_fg)
+        elif abs(total - 100.0) <= tolerance:
             self.app.gas_total_label.config(fg=succ_fg)
             self.app.gas_status_label.config(text="\u2713", fg=succ_fg)
         elif total == 0:
@@ -274,10 +293,11 @@ class GasPanel(ttk.LabelFrame):
             entry = ttk.Entry(row_frame, textvariable=var, width=8)
             entry.pack(side="left", padx=5)
             var.trace_add("write", lambda *args: self.update_gas_total())
+            rm_btn = ttk.Button(row_frame, text="X", width=3, command=lambda gid=gas_id, w=row_frame: self.remove_gas(gid, w))
+            rm_btn.pack(side="left")
             self._bind_mousewheel(row_frame)
             self._bind_mousewheel(lbl)
             self._bind_mousewheel(entry)
-
-            ttk.Button(row_frame, text="X", width=3, command=lambda gid=gas_id, w=row_frame: self.remove_gas(gid, w)).pack(side="left")
+            self._bind_mousewheel(rm_btn)
 
         self.update_gas_total()

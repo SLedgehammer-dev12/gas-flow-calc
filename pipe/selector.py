@@ -1,8 +1,11 @@
+import math
 from data import ASME_B36_10M_DATA
 
 
 def get_sorted_pipes(P_design_pa, SMYS_mpa, F, E, T):
     """Get sorted list of ASME B36.10M pipes that satisfy design requirements."""
+    if any(v is None or not math.isfinite(float(v)) for v in (P_design_pa, SMYS_mpa, F, E, T)):
+        raise ValueError("Tasarim parametreleri gecerli sayilar olmalidir.")
     if SMYS_mpa <= 0 or F <= 0 or E <= 0 or T <= 0:
         raise ValueError("SMYS, F, E ve T pozitif olmalidir.")
     SMYS = SMYS_mpa * 1e6

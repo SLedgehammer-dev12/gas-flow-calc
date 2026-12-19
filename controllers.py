@@ -1,3 +1,4 @@
+import math
 from translations import t
 from data import PIPE_ROUGHNESS, FITTING_K_FACTORS
 from calculations import GasFlowCalculator
@@ -17,20 +18,28 @@ class GasFlowController:
         self.calculator = calculator or GasFlowCalculator()
 
     def _parse_float(self, val, default=0.0):
-        if val is None or val == "":
+        if val is None or val == "" or isinstance(val, bool):
             return default
         if isinstance(val, (int, float)):
-            return float(val)
+            fval = float(val)
+            return fval if math.isfinite(fval) else default
         parsed = ValidationHelper.parse_float(val, default)
-        return default if parsed is None else parsed
+        if parsed is None or not math.isfinite(parsed):
+            return default
+        return parsed
 
     def _parse_int(self, val, default=0):
-        if val is None or val == "":
+        if val is None or val == "" or isinstance(val, bool):
             return default
         if isinstance(val, int):
             return val
         parsed = ValidationHelper.parse_int(val, default)
         return default if parsed is None else parsed
+
+    def _read_ui_float(self, ui_state, key, omitted_default=None):
+        if key not in ui_state:
+            return omitted_default
+        return self._parse_float(ui_state.get(key), default=None)
 
     def prepare_inputs(self, ui_state, mole_fractions_override=None):
         """Converts raw UI state dict into calculations input dict and validates it."""
@@ -57,84 +66,122 @@ class GasFlowController:
             mole_fractions = self.calculator.mass_to_mole_fraction(mole_fractions)
             
         # 2. Basic Params Validation (convert pressure & temperature to SI first)
-        p_in_val = self._parse_float(ui_state.get("p_in", 0))
+        p_in_val = self._read_ui_float(ui_state, "p_in", None)
         p_unit_val = ui_state.get("p_unit") or "Barg"
-        try:
-            P_in = convert_pressure_to_pa(p_in_val, p_unit_val)
-        except ValueError:
+        if p_in_val is None:
             P_in = 0.0
-        # Allow 0 Barg (1.01325 Bara > 0), reject non-positive absolute pressure or negative gauge below vacuum
-        if P_in <= 0:
             errors.append(t("val_pressure_positive", "Giriş basıncı pozitif olmalıdır."))
-        if P_in > 1001.5e5:
-            errors.append(t("val_pressure_max", "Giriş basıncı 1000 bar'dan büyük olamaz."))
+        else:
+            try:
+                P_in = convert_pressure_to_pa(p_in_val, p_unit_val)
+            except ValueError:
+                P_in = 0.0
+            # Allow 0 Barg (1.01325 Bara > 0), reject non-positive absolute pressure or negative gauge below vacuum
+            if P_in <= 0:
+                errors.append(t("val_pressure_positive", "Giriş basıncı pozitif olmalıdır."))
+            elif P_in > 1001.5e5:
+                errors.append(t("val_pressure_max", "Giriş basıncı 1000 bar'dan büyük olamaz."))
 
-        t_val = self._parse_float(ui_state.get("t_val", 25))
+        t_val = self._read_ui_float(ui_state, "t_val", 25.0)
         t_unit_val = ui_state.get("t_unit") or "°C"
-        try:
-            T = convert_temperature_to_k(t_val, t_unit_val)
-        except ValueError:
+        if t_val is None:
             T = 0.0
-        if T <= 0:
             errors.append(t("val_temp_abs_zero", "Sıcaklık mutlak sıfırdan büyük olmalıdır."))
-        if T > 773.15:
-            errors.append(t("val_temp_max", "Sıcaklık 500°C'den büyük olamaz."))
+        else:
+            try:
+                T = convert_temperature_to_k(t_val, t_unit_val)
+            except ValueError:
+                T = 0.0
+            if T <= 0:
+                errors.append(t("val_temp_abs_zero", "Sıcaklık mutlak sıfırdan büyük olmalıdır."))
+            elif T > 773.15:
+                errors.append(t("val_temp_max", "Sıcaklık 500°C'den büyük olamaz."))
 
-        flow_val = self._parse_float(ui_state.get("flow_val", 0))
-        if flow_val <= 0: errors.append(t("val_flow_positive", "Akış debisi pozitif olmalıdır."))
-        if flow_val > 1e8: errors.append(t("val_flow_too_high", "Akış debisi çok yüksek. Lütfen değeri kontrol edin."))
-        
+        flow_val = self._read_ui_float(ui_state, "flow_val", None)
+        if flow_val is None or flow_val <= 0:
+            errors.append(t("val_flow_positive", "Akış debisi pozitif olmalıdır."))
+        elif flow_val > 1e8:
+            errors.append(t("val_flow_too_high", "Akış debisi çok yüksek. Lütfen değeri kontrol edin."))
+
         target = ui_state.get("calc_target")
-        
-        len_val = self._parse_float(ui_state.get("len_val", 100))
-        diam_val = self._parse_float(ui_state.get("diam_val", 0))
-        thick_val = self._parse_float(ui_state.get("thick_val", 0))
-        target_p_val = self._parse_float(ui_state.get("target_p_val", 0))
-        max_vel = self._parse_float(ui_state.get("max_vel_val", 20))
-        p_design_val = self._parse_float(ui_state.get("p_design_val", 0))
-        
+
+        len_val = self._read_ui_float(ui_state, "len_val", 100.0)
+        diam_val = self._read_ui_float(ui_state, "diam_val", None)
+        thick_val = self._read_ui_float(ui_state, "thick_val", None)
+        target_p_val = self._read_ui_float(ui_state, "target_p_val", None)
+        max_vel = self._read_ui_float(ui_state, "max_vel_val", 20.0)
+        p_design_val = self._read_ui_float(ui_state, "p_design_val", None)
+        factor_f = self._read_ui_float(ui_state, "factor_f", 0.72)
+        factor_e = self._read_ui_float(ui_state, "factor_e", 1.0)
+        factor_t = self._read_ui_float(ui_state, "factor_t", 1.0)
+        smys_val = self._read_ui_float(ui_state, "smys_val", None)
+
         flow_type = ui_state.get("flow_type")
         flow_mode = normalize_flow_mode(flow_type)
-        
+
         target_p_unit = ui_state.get("target_p_unit") or "Barg"
-        try:
-            abs_pa_target = convert_pressure_to_pa(target_p_val, target_p_unit)
-        except ValueError:
+        if target_p_val is None:
             abs_pa_target = 0.0
+        else:
+            try:
+                abs_pa_target = convert_pressure_to_pa(target_p_val, target_p_unit)
+            except ValueError:
+                abs_pa_target = 0.0
 
         if target == TARGET_PRESSURE_DROP:
-            if len_val <= 0: errors.append(t("val_length_positive", "Boru uzunluğu pozitif olmalıdır."))
-            if diam_val <= 0: errors.append(t("val_diameter_positive", "Boru çapı pozitif olmalıdır."))
-            if thick_val >= diam_val / 2: errors.append(t("val_thickness_range", "Et kalınlığı yarıçaptan küçük olmalıdır."))
+            if len_val is None or len_val <= 0:
+                errors.append(t("val_length_positive", "Boru uzunluğu pozitif olmalıdır."))
+            if diam_val is None or diam_val <= 0:
+                errors.append(t("val_diameter_positive", "Boru çapı pozitif olmalıdır."))
+            if thick_val is None or thick_val <= 0:
+                errors.append(t("val_thickness_positive", "Et kalınlığı pozitif olmalıdır."))
+            elif diam_val is not None and thick_val >= diam_val / 2:
+                errors.append(t("val_thickness_range", "Et kalınlığı yarıçaptan küçük olmalıdır."))
         elif target == TARGET_MAX_LENGTH:
-            raw_target_p = ui_state.get("target_p_val")
-            target_p_missing = raw_target_p is None or str(raw_target_p).strip() == ""
-            if target_p_missing or abs_pa_target <= 0:
+            if target_p_val is None or abs_pa_target <= 0:
                 errors.append(t("val_target_pressure_positive", "Hedef çıkış basıncı pozitif olmalıdır."))
             elif P_in > 0 and abs_pa_target >= P_in:
                 errors.append(t("val_target_pressure_below_inlet", "Hedef çıkış basıncı giriş basıncından küçük olmalıdır."))
-            if diam_val <= 0: errors.append(t("val_diameter_positive", "Boru çapı pozitif olmalıdır."))
+            if diam_val is None or diam_val <= 0:
+                errors.append(t("val_diameter_positive", "Boru çapı pozitif olmalıdır."))
+            if thick_val is None or thick_val <= 0:
+                errors.append(t("val_thickness_positive", "Et kalınlığı pozitif olmalıdır."))
+            elif diam_val is not None and thick_val >= diam_val / 2:
+                errors.append(t("val_thickness_range", "Et kalınlığı yarıçaptan küçük olmalıdır."))
         elif target == TARGET_MIN_DIAMETER:
-            if max_vel <= 0: errors.append(t("val_max_velocity_positive", "Maksimum hız limiti pozitif olmalıdır."))
-            if p_design_val <= 0: errors.append(t("val_design_pressure_positive", "Tasarım basıncı pozitif olmalıdır."))
-            if flow_mode != FLOW_MODE_INCOMPRESSIBLE and len_val <= 0:
+            if max_vel is None or max_vel <= 0:
+                errors.append(t("val_max_velocity_positive", "Maksimum hız limiti pozitif olmalıdır."))
+            if p_design_val is None or p_design_val <= 0:
+                errors.append(t("val_design_pressure_positive", "Tasarım basıncı pozitif olmalıdır."))
+            if flow_mode != FLOW_MODE_INCOMPRESSIBLE and (len_val is None or len_val <= 0):
                 errors.append(t("val_length_required_compressible", "Sıkıştırılabilir akış çap hesabı için boru uzunluğu gereklidir."))
-            factor_f = self._parse_float(ui_state.get("factor_f", 0.72))
-            factor_e = self._parse_float(ui_state.get("factor_e", 1.0))
-            factor_t = self._parse_float(ui_state.get("factor_t", 1.0))
-            if factor_f <= 0 or factor_e <= 0 or factor_t <= 0:
+            if (
+                factor_f is None or factor_f <= 0
+                or factor_e is None or factor_e <= 0
+                or factor_t is None or factor_t <= 0
+            ):
                 errors.append(t("val_design_factors_positive", "Tasarım faktörleri (F, E, T) pozitif olmalıdır."))
+            if smys_val is None or smys_val <= 0:
+                errors.append(t("val_smys_positive", "Minimum çap hesabı için SMYS (akma dayanımı) pozitif olmalıdır."))
 
-        D_inner = diam_val - 2 * thick_val
-        if target != TARGET_MIN_DIAMETER and D_inner <= 0:
-            errors.append(t("val_invalid_diameter", "Geçersiz boru çapı/kalınlığı. İç çap negatif veya sıfır olamaz."))
+        D_inner = (diam_val or 0.0) - 2 * (thick_val or 0.0)
+        if target != TARGET_MIN_DIAMETER and diam_val is not None and thick_val is not None and D_inner <= 0:
+            msg_invalid_d = t("val_invalid_diameter", "Geçersiz boru çapı/kalınlığı. İç çap negatif veya sıfır olamaz.")
+            if not any(msg_invalid_d in e for e in errors):
+                errors.append(msg_invalid_d)
 
-        smys_val = self._parse_float(ui_state.get("smys_val", 0))
-        if target == TARGET_MIN_DIAMETER and smys_val <= 0:
-            errors.append(t("val_smys_positive", "Minimum çap hesabı için SMYS (akma dayanımı) pozitif olmalıdır."))
-            
         if errors:
             return None, errors
+
+        len_val = 0.0 if len_val is None else len_val
+        diam_val = 0.0 if diam_val is None else diam_val
+        thick_val = 0.0 if thick_val is None else thick_val
+        max_vel = 20.0 if max_vel is None else max_vel
+        p_design_val = 0.0 if p_design_val is None else p_design_val
+        factor_f = 0.72 if factor_f is None else factor_f
+        factor_e = 1.0 if factor_e is None else factor_e
+        factor_t = 1.0 if factor_t is None else factor_t
+        smys_val = 0.0 if smys_val is None else smys_val
             
         # Design pressure conversion
         p_design_unit = ui_state.get("p_design_unit") or "Barg"
@@ -183,10 +230,10 @@ class GasFlowController:
             "fast_calculation": ui_state.get("fast_calc", False),
             "P_design": P_design_gauge,
             "material": material,
-            "SMYS": self._parse_float(ui_state.get("smys_val", 0)),
-            "F": self._parse_float(ui_state.get("factor_f", 0.72)),
-            "E": self._parse_float(ui_state.get("factor_e", 1.0)),
-            "T_factor": self._parse_float(ui_state.get("factor_t", 1.0)),
+            "SMYS": smys_val,
+            "F": factor_f,
+            "E": factor_e,
+            "T_factor": factor_t,
             "advanced_mode": ui_state.get("advanced_mode", False),
         }, None
 
@@ -255,12 +302,14 @@ class GasFlowController:
 
         if result.get("pressure_clamped"):
             rows.append((t("label_warning", "Uyarı"), t("warning_pressure_clamped"), "", "warning"))
+        if result.get("length_clamped"):
+            rows.append((t("label_warning", "Uyarı"), t("warning_length_clamped"), "", "warning"))
 
         if 'm_dot' in result:
              rows.append((t("label_mass_flow", "Kütlesel Debi"), safe_format(result['m_dot'], ".4f"), "kg/s"))
 
-        if 'phase_info' in result:
-            phase_info = result['phase_info']
+        phase_info = result.get('phase_info')
+        if isinstance(phase_info, dict) and phase_info:
             tag = {
                 'ok': 'success',
                 'warning': 'warning',
@@ -279,30 +328,34 @@ class GasFlowController:
             vapor_quality = phase_info.get('vapor_quality')
             if vapor_quality is not None:
                 rows.append((t("label_vapor_quality", "Buhar Kalitesi (Q)"), safe_format(vapor_quality, ".3f"), "[-]"))
-            formula_label = phase_info.get('formula_label_tr')
+            formula_mode = phase_info.get('formula_mode')
+            if formula_mode:
+                formula_label = t(f"formula_label_{formula_mode}", phase_info.get('formula_label_tr', ''))
+            else:
+                formula_label = phase_info.get('formula_label_tr')
             if formula_label:
                 rows.append((t("label_formula_set", "Formül Seti"), safe_text(formula_label), ""))
             transition_distance = phase_info.get('transition_to_two_phase_m')
             if transition_distance is not None:
                 rows.append((t("label_two_phase_transition", "İki Faz Geçişi"), safe_format(transition_distance, ".2f"), "m", tag))
 
-        if "erosion_velocity" in result:
-            erosion = result["erosion_velocity"]
-            vel = result.get("velocity_out", 0)
+        erosion = safe_number(result.get("erosion_velocity"))
+        if erosion is not None:
+            vel = safe_number(result.get("velocity_out"), 0.0) or 0.0
             status = "success" if vel < erosion else "warning"
             rows.append((t("label_erosion_velocity", "Erozyon Hız Limiti (API RP 14E)"), safe_format(erosion, ".2f"), "m/s", status))
             rows.append((t("label_actual_velocity", "Gerçek Hız"), safe_format(vel, ".2f"), "m/s"))
 
-        if "empirical" in result:
+        emp = result.get("empirical")
+        if isinstance(emp, dict) and emp:
             rows.append(("", "", ""))
             rows.append((f"--- {t('label_empirical_comparison', 'Empirik Model Karşılaştırması')} ---", "", "", "warning"))
-            emp = result["empirical"]
             for model_key, label in [
                 ("weymouth", "Weymouth"),
                 ("panhandle_a", "Panhandle A"),
                 ("panhandle_b", "Panhandle B"),
             ]:
-                entry = emp.get(model_key, {})
+                entry = emp.get(model_key) or {}
                 dp = entry.get("delta_p", 0)
                 p_out = entry.get("P_out", 0)
                 rows.append((label, safe_format(dp / 1e5, ".4f"), "bar"))

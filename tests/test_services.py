@@ -205,11 +205,13 @@ class TestReportService:
     def test_save_report_no_path(self, mock_msgbox, mock_filedialog):
         mock_filedialog.asksaveasfilename.return_value = ""
         app = MagicMock()
+        app.results_panel.get_report.return_value = "Report"
         from services.report_service import ReportService
         svc = ReportService(app)
         svc.save_report()
+        app.results_panel.get_report.assert_called_once()
         mock_filedialog.asksaveasfilename.assert_called_once()
-        app.results_panel.get_report.assert_not_called()
+        mock_msgbox.showinfo.assert_not_called()
 
     def test_save_report_with_path(self, mock_msgbox, mock_filedialog):
         import tempfile, os

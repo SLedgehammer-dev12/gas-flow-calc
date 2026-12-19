@@ -1,3 +1,4 @@
+from constants import BAR_TO_PA
 from translations import t
 from theme_colors import resolve_colors
 from format_utils import safe_number
@@ -33,6 +34,7 @@ def show_graphs(container, result, app=None):
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
     except ImportError:
+        _cleanup_previous_figure(container)
         if app:
             app.log_message("Grafikler: matplotlib kullanilamiyor, grafikler devre disi.", level="WARNING")
         return
@@ -76,14 +78,14 @@ def show_graphs(container, result, app=None):
     
     # Profil verileri
     dist = [safe_number(d, 0.0) or 0.0 for d in data.get('distance', [])]
-    press = [(safe_number(p, 0.0) or 0.0) / 1e5 for p in data.get('pressure', [])]  # bar
+    press = [(safe_number(p, 0.0) or 0.0) / BAR_TO_PA for p in data.get('pressure', [])]  # bar
     vel = [safe_number(v, 0.0) or 0.0 for v in data.get('velocity', [])]  # m/s
     n = min(len(dist), len(press), len(vel))
     if n == 0:
         _cleanup_previous_figure(container)
         return
     dist, press, vel = dist[:n], press[:n], vel[:n]
-    pt_marker = "o" if n == 1 else None
+    pt_marker = "o" if (n == 1 or max(dist) == min(dist)) else None
 
     # Basınç Grafiği
     ax1.set_facecolor(card_color)
@@ -111,8 +113,6 @@ def show_graphs(container, result, app=None):
     fig.tight_layout()
     try:
         canvas = FigureCanvasTkAgg(fig, master=container)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill="both", expand=True)
         try:
             toolbar = NavigationToolbar2Tk(canvas, container, pack_toolbar=False)
             toolbar.update()
@@ -120,6 +120,8 @@ def show_graphs(container, result, app=None):
             toolbar.pack(side="bottom", fill="x")
         except Exception:
             pass
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True)
         container._active_fig = fig
     except Exception as e:
         fig.clear()

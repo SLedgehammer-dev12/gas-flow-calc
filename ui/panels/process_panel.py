@@ -49,6 +49,7 @@ class ProcessPanel(ttk.LabelFrame):
         )
         self.widgets['p_unit'].set("Barg")
         self.widgets['p_unit'].grid(row=0, column=2, padx=(0, 10), sticky="w")
+        self.widgets['p_unit'].bind("<<ComboboxSelected>>", self._on_p_unit_changed)
 
         ttk.Label(grid, text=t("temperature")).grid(row=0, column=3, sticky="w", padx=(4, 4))
         self.widgets['t_var'] = tk.DoubleVar(value=20.0)
@@ -73,7 +74,7 @@ class ProcessPanel(ttk.LabelFrame):
         # Row 1: Flow + Flow Type
         ttk.Label(grid, text=t("flow_rate")).grid(row=1, column=0, sticky="w", pady=6)
         self.widgets['flow_var'] = tk.DoubleVar(value=1945000.0)
-        ValidatedEntry(
+        self.widgets['ent_flow'] = ValidatedEntry(
             grid,
             textvariable=self.widgets['flow_var'],
             width=10,
@@ -81,7 +82,8 @@ class ProcessPanel(ttk.LabelFrame):
             min_value=0.0001,
             allow_zero=False,
             allow_negative=False
-        ).grid(row=1, column=1, padx=(4, 4), sticky="w")
+        )
+        self.widgets['ent_flow'].grid(row=1, column=1, padx=(4, 4), sticky="w")
 
         self.widgets['flow_unit'] = ttk.Combobox(
             grid, values=["Sm³/h", "kg/s"], width=7, state="readonly"
@@ -122,7 +124,7 @@ class ProcessPanel(ttk.LabelFrame):
         # Row 3: Calculation target
         ttk.Separator(self, orient="horizontal").pack(fill="x", pady=(8, 6))
 
-        seg_label = ttk.Label(self, text=t("calc_target") + ":", style="Hint.TLabel")
+        seg_label = ttk.Label(self, text=t("calc_target"), style="Hint.TLabel")
         seg_label.pack(anchor="w")
 
         seg_frame = ttk.Frame(self)
@@ -146,6 +148,23 @@ class ProcessPanel(ttk.LabelFrame):
             )
             btn.pack(side="left", padx=(0, 4), pady=2)
             self.widgets['_seg_buttons'][val] = btn
+
+    def _on_p_unit_changed(self, event=None):
+        unit = self.widgets['p_unit'].get()
+        p_ent = self.widgets['ent_p_in']
+        if unit == "Barg":
+            p_ent.min_value = -1.01325
+            p_ent.allow_zero = True
+            p_ent.allow_negative = True
+        elif unit == "Psig":
+            p_ent.min_value = -14.696
+            p_ent.allow_zero = True
+            p_ent.allow_negative = True
+        else:
+            p_ent.min_value = 0.0001
+            p_ent.allow_zero = False
+            p_ent.allow_negative = False
+        p_ent.validate_now()
 
     def _on_temp_unit_changed(self, event=None):
         unit = self.widgets['t_unit'].get()

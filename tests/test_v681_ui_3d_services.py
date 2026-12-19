@@ -167,7 +167,7 @@ def test_controller_ball_valve_kv_zero_barg_and_localized_rows():
     }
     rows = ctrl.get_results_table_data(mock_result, TARGET_MIN_DIAMETER, state)
     flat_text = " ".join(str(cell) for row in rows for cell in row)
-    assert "1 Pa" in flat_text
+    assert "1000 Pa" in flat_text
 
 
 @requires_tk

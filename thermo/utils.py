@@ -1,8 +1,11 @@
 import functools
 import math
+import threading
 import CoolProp.CoolProp as CP
 
 from constants import R_J_MOL_K, STD_PRESSURE_PA, STD_TEMP_K, G_PER_MOL_TO_KG_PER_MOL
+
+COOLPROP_LOCK = threading.RLock()
 
 
 def _cp_arg(value):
@@ -12,17 +15,19 @@ def _cp_arg(value):
 
 
 def cp_propssi(*args):
-    try:
-        return CP.PropsSI(*args)
-    except TypeError:
-        return CP.PropsSI(*(_cp_arg(arg) for arg in args))
+    with COOLPROP_LOCK:
+        try:
+            return CP.PropsSI(*args)
+        except TypeError:
+            return CP.PropsSI(*(_cp_arg(arg) for arg in args))
 
 
 def cp_abstract_state(backend, fluids):
-    try:
-        return CP.AbstractState(backend, fluids)
-    except TypeError:
-        return CP.AbstractState(_cp_arg(backend), _cp_arg(fluids))
+    with COOLPROP_LOCK:
+        try:
+            return CP.AbstractState(backend, fluids)
+        except TypeError:
+            return CP.AbstractState(_cp_arg(backend), _cp_arg(fluids))
 
 
 def build_gas_name_lookup(coolprop_gases):

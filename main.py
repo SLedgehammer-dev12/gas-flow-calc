@@ -64,9 +64,9 @@ load_language_from_config()
 class GasFlowCalculatorApp:
     def __init__(self, root):
         self.root = root
-        initialize_font_family(self.root)
-        self.font_family = FONT_FAMILY
-        self.root.font_family = FONT_FAMILY
+        resolved_font = initialize_font_family(self.root)
+        self.font_family = resolved_font
+        self.root.font_family = resolved_font
         self.root.title(f"{t('app_title')} V{APP_VERSION}")
         self.root.geometry("1450x950")
         self.root.minsize(1100, 800)
@@ -101,6 +101,7 @@ class GasFlowCalculatorApp:
         self.project_io = ProjectIOService(self)
         self._calc_run_id = 0
         self._reset_after_id = None
+        self._calc_poll_id = None
 
         # Değişkenler
         self.gas_components = {}
@@ -177,7 +178,7 @@ class GasFlowCalculatorApp:
         top.grab_set()
 
         txt = ScrolledText(
-            top, wrap="word", font=(FONT_FAMILY, 10),
+            top, wrap="word", font=(self.font_family, 10),
             bg=colors.get("card", "#ffffff"),
             fg=colors.get("txt_dark", "#1c2032"),
             insertbackground=colors.get("txt_dark", "#1c2032"),
@@ -201,7 +202,7 @@ class GasFlowCalculatorApp:
             top.destroy()
 
         top.protocol("WM_DELETE_WINDOW", on_close)
-        btn = ttk.Button(top, text="Tamam / OK", command=on_close)
+        btn = ttk.Button(top, text=t("dialog_ok", "OK"), command=on_close)
         btn.pack(pady=10)
 
     def create_menu(self):
@@ -274,6 +275,14 @@ class GasFlowCalculatorApp:
             cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, *sys.argv]
             subprocess.Popen(cmd)
             sys.exit(0)
+        else:
+            set_language(current)
+            try:
+                cfg = load_app_config()
+                cfg["language"] = current
+                save_app_config(cfg)
+            except Exception:
+                pass
 
     def change_theme(self, theme_name):
         self.theme.change_theme(theme_name)
@@ -307,24 +316,6 @@ class GasFlowCalculatorApp:
             return
         if show_password_management_dialog(self.root):
             self.log_message("Kullanici ayarlari guncellendi / User settings updated", level="INFO")
-
-    def validate_float(self, event):
-        """Eski stil doğrulama - geriye uyumluluk için korundu."""
-        widget = event.widget
-        if isinstance(widget, ttk.Entry):
-            return
-        try:
-            value_str = widget.get()
-            normalized = ValidationHelper.normalize_number(value_str)
-            val = float(normalized)
-            if val < 0:
-                raise ValueError
-            widget.config(bg="white")
-        except (ValueError, tk.TclError):
-            try:
-                widget.config(bg="#ffe6e6")
-            except tk.TclError:
-                pass
 
     def create_main_layout(self):
         # Ana Notebook (Sekmeler)
@@ -372,10 +363,53 @@ class GasFlowCalculatorApp:
         )
         self.left_scroll_canvas.pack(side="left", fill="both", expand=True)
         left_scroll.pack(side="right", fill="y")
-        
+
+        def _on_left_mousewheel(event):
+            try:
+                widget = self.root.winfo_containing(event.x_root, event.y_root)
+            except Exception:
+                return
+            w = widget
+            inside_left = False
+            gas_canvas = getattr(self, "gas_list_canvas", None)
+            while w is not None:
+                if gas_canvas is not None and w == gas_canvas:
+                    return
+                if w == self.left_scroll_canvas:
+                    inside_left = True
+                    break
+                w = getattr(w, "master", None)
+            if not inside_left:
+                return
+            delta = getattr(event, "delta", 0)
+            if delta:
+                step = -1 if delta > 0 else 1
+                self.left_scroll_canvas.yview_scroll(step, "units")
+
+        def _on_left_linux_scroll(step):
+            def _handler(event):
+                try:
+                    widget = self.root.winfo_containing(event.x_root, event.y_root)
+                except Exception:
+                    return
+                w = widget
+                gas_canvas = getattr(self, "gas_list_canvas", None)
+                while w is not None:
+                    if gas_canvas is not None and w == gas_canvas:
+                        return
+                    if w == self.left_scroll_canvas:
+                        self.left_scroll_canvas.yview_scroll(step, "units")
+                        return
+                    w = getattr(w, "master", None)
+            return _handler
+
+        self.root.bind("<MouseWheel>", _on_left_mousewheel, add="+")
+        self.root.bind("<Button-4>", _on_left_linux_scroll(-1), add="+")
+        self.root.bind("<Button-5>", _on_left_linux_scroll(1), add="+")
+
         # Sağ Panel (Rapor)
         right_panel = ttk.Frame(self.paned_window, width=450)
-        self.paned_window.add(right_panel, weight=0) # Sağ panel başlangıçta sabit kalsın isteyebiliriz ama esnek olması daha iyi
+        self.paned_window.add(right_panel, weight=1)
 
         # --- GİRDİ GRUPLARI (Bileşenler) ---
         self.gas_panel = GasPanel(left_panel, self)
@@ -416,6 +450,18 @@ class GasFlowCalculatorApp:
     def reset_progress_button(self):
         self.is_calculating = False
         self.progress_value = 0
+        if getattr(self, "_reset_after_id", None):
+            try:
+                self.root.after_cancel(self._reset_after_id)
+            except Exception:
+                pass
+            self._reset_after_id = None
+        if getattr(self, "_calc_poll_id", None):
+            try:
+                self.root.after_cancel(self._calc_poll_id)
+            except Exception:
+                pass
+            self._calc_poll_id = None
         self.progress.is_calculating = False
         self.progress.progress_value = 0
         if hasattr(self, "results_panel"):
@@ -467,6 +513,7 @@ class GasFlowCalculatorApp:
                 try:
                     self.results_panel.clear_results_table()
                     self.results_panel.clear_profile_table()
+                    self.results_panel.clear_report()
                     self.results_panel.hide_warning()
                     self.results_panel.enable_csv_export(False)
                 except Exception:
@@ -487,7 +534,7 @@ class GasFlowCalculatorApp:
     
     def _schedule_schematic_update(self, *args):
         """Şema güncellemesini 300ms gecikmeyle planla (debounce)."""
-        if getattr(self, "schematic_state", "pending") == "completed" and not getattr(self, "is_calculating", False):
+        if getattr(self, "schematic_state", "pending") in ("completed", "error") and not getattr(self, "is_calculating", False):
             self.schematic_state = "pending"
         if self._schematic_update_timer:
             self.root.after_cancel(self._schematic_update_timer)
@@ -538,6 +585,9 @@ class GasFlowCalculatorApp:
             current_filter = self.log_filter_var.get()
             if current_filter == t("log_all") or entry["level"] == current_filter:
                 self.log_tree.insert("", "end", values=(entry["time"], entry["level"], entry["message"]), tags=(entry["level"],))
+                children = self.log_tree.get_children()
+                if len(children) > 2000:
+                    self.log_tree.delete(*children[: len(children) - 2000])
                 self.log_tree.yview_moveto(1)  # Otomatik kaydır
 
     def apply_log_filter(self, event=None):
@@ -556,22 +606,22 @@ class GasFlowCalculatorApp:
         # Sol: Uygulama adı
         brand_lbl = tk.Label(footer,
                  text=f"  Gas Flow Calc V{APP_VERSION}  |  © {datetime.now().year} {t('footer_engineering_tools')}",
-                 font=(FONT_FAMILY, 8), bg=footer_bg, fg="#c5cae9")
+                 font=(self.font_family, 8), bg=footer_bg, fg="#c5cae9")
         brand_lbl.pack(side="left")
 
         # Sağ: Durum etiketleri
         self.footer_status = tk.Label(footer, text=t("status_ready"),
-                                      font=(FONT_FAMILY, 8, "bold"),
+                                      font=(self.font_family, 8, "bold"),
                                       bg=footer_bg, fg="#a5d6a7")
         self.footer_status.pack(side="right", padx=8)
 
         self.footer_model = tk.Label(footer, text="",
-                                     font=(FONT_FAMILY, 8),
+                                     font=(self.font_family, 8),
                                      bg=footer_bg, fg="#90caf9")
         self.footer_model.pack(side="right", padx=8)
 
         self.footer_time = tk.Label(footer, text="",
-                                    font=(FONT_FAMILY, 8),
+                                    font=(self.font_family, 8),
                                     bg=footer_bg, fg="#b0bec5")
         self.footer_time.pack(side="right", padx=8)
         self._footer_labels = (brand_lbl, self.footer_status, self.footer_model, self.footer_time)
@@ -682,8 +732,8 @@ class GasFlowCalculatorApp:
     def load_project(self):
         self.project_io.load_project()
 
-    def get_ui_state(self):
-        return self.project_io.get_ui_state()
+    def get_ui_state(self, raw_for_validation=False):
+        return self.project_io.get_ui_state(raw_for_validation=raw_for_validation)
 
     def set_ui_state(self, data):
         self.project_io.set_ui_state(data)
@@ -720,8 +770,26 @@ class GasFlowCalculatorApp:
             }
             self.log_message(t("log_normalization").format(total=total), level="WARNING")
 
-        # 2. Verileri Topla — Controller üzerinden
-        ui_state = self.get_ui_state()
+        # 2. Girdi widget görsel doğrulama & Verileri Topla — Controller üzerinden
+        active_target = self.calc_target.get()
+        entry_attrs = ["ent_p_in", "ent_temp", "ent_flow", "ent_kv"]
+        if active_target == TARGET_PRESSURE_DROP:
+            entry_attrs.extend(["ent_len", "ent_diam", "ent_thick"])
+        elif active_target == TARGET_MAX_LENGTH:
+            entry_attrs.extend(["ent_target_p", "ent_diam", "ent_thick"])
+        elif active_target == TARGET_MIN_DIAMETER:
+            entry_attrs.extend(["ent_max_vel", "ent_p_design", "ent_smys", "ent_factor_f", "ent_factor_e", "ent_factor_t"])
+            if normalize_flow_mode(self.flow_type.get()) == FLOW_MODE_COMPRESSIBLE:
+                entry_attrs.append("ent_len")
+        for attr in entry_attrs:
+            widget = getattr(self, attr, None)
+            if widget is not None and callable(getattr(widget, "validate_now", None)):
+                try:
+                    widget.validate_now()
+                except Exception:
+                    pass
+
+        ui_state = self.get_ui_state(raw_for_validation=True)
         inputs, errors = self.controller.prepare_inputs(ui_state, mole_fractions_override=mole_fractions)
         
         if errors:
@@ -743,6 +811,7 @@ class GasFlowCalculatorApp:
         self.refresh_schematic()
         self._update_footer(t("status_calculating"))
         self._calc_start_time = time.time()
+        self.progress.mark_start()
         
         self.results_panel.clear_report()
         
@@ -758,7 +827,12 @@ class GasFlowCalculatorApp:
         
         # 5. Progress animasyonu başlat
         self._start_progress_animation()
-        self.root.after(100, self.check_calc_queue)
+        if getattr(self, "_calc_poll_id", None):
+            try:
+                self.root.after_cancel(self._calc_poll_id)
+            except Exception:
+                pass
+        self._calc_poll_id = self.root.after(100, self.check_calc_queue)
     
     def _start_progress_animation(self):
         self.progress.is_calculating = self.results_panel.widgets['is_calculating']
@@ -791,24 +865,27 @@ class GasFlowCalculatorApp:
             self.calc_queue.put(("ERROR", {"message": str(e), "run_id": run_id}))
 
     def check_calc_queue(self):
+        self._calc_poll_id = None
         try:
             status, data = self.calc_queue.get_nowait()
             payload_run_id = data.get("run_id") if isinstance(data, dict) else None
             if payload_run_id is not None and payload_run_id != getattr(self, "_calc_run_id", payload_run_id):
                 if getattr(self, "is_calculating", False):
-                    self.root.after(100, self.check_calc_queue)
+                    self._calc_poll_id = self.root.after(100, self.check_calc_queue)
                 return
 
-            # Hesaplama tamamlandi - progress'i %100 yap
-            self.update_progress(100, t("progress_done"))
-            self._reset_after_id = self.root.after(500, self.reset_progress_button)
-            
             if status == "SUCCESS":
-                elapsed_ms = int((time.time() - getattr(self, '_calc_start_time', 0)) * 1000)
+                # Hesaplama basariyla tamamlandi - progress'i %100 yap
+                self.update_progress(100, t("progress_done"))
+                self._reset_after_id = self.root.after(500, self.reset_progress_button)
+                elapsed_ms = self.progress.get_elapsed_ms()
+                if not elapsed_ms and getattr(self, "_calc_start_time", 0):
+                    elapsed_ms = int((time.time() - self._calc_start_time) * 1000)
                 self._update_footer(t("status_completed"), calc_time_ms=elapsed_ms)
                 self.results_panel.clear_report()
                 self.results_panel.append_report(data['report'])
                 self.last_result = data['result'] # Sonucu sakla
+                has_calc_error = isinstance(data.get("result"), dict) and bool(data["result"].get("error"))
                 
                 # Minimum Cap modunda hesaplanan boru bilgilerini arayuze senkronize et
                 target = data.get("target") or getattr(self, "_active_calc_target", self.calc_target.get())
@@ -828,7 +905,7 @@ class GasFlowCalculatorApp:
                     self.pipe_panel.lock_pipe_fields(True)
                 
                 # Şema durumunu güncelle
-                self.schematic_state = "completed"
+                self.schematic_state = "error" if has_calc_error else "completed"
                 self.last_calculation_time = time.strftime("%H:%M:%S")
                 self.refresh_schematic()  # Şemayı sonuçlarla güncelle
                 
@@ -857,10 +934,22 @@ class GasFlowCalculatorApp:
                     except Exception as v3d_err:
                         self.log_message(f"3D gorunum cizim hatasi: {v3d_err}", level="ERROR")
 
-                self.results_panel.select_tab("summary")
+                try:
+                    nb = self.results_panel.widgets.get("res_notebook")
+                    current_tab = nb.select() if nb else None
+                    keep_tabs = {
+                        str(self.results_panel.widgets.get(k))
+                        for k in ("tab_schematic", "tab_charts", "tab_3d")
+                        if self.results_panel.widgets.get(k) is not None
+                    }
+                    if current_tab not in keep_tabs:
+                        self.results_panel.select_tab("summary")
+                except Exception:
+                    self.results_panel.select_tab("summary")
 
                 self.log_message(t("log_calc_complete", "Hesaplama başarıyla tamamlandı."), level="INFO")
             else:
+                self.reset_progress_button()
                 err_msg = data.get("message", str(data)) if isinstance(data, dict) else str(data)
                 self._update_footer(t("status_error", "Hata"))
                 messagebox.showerror(t("dialog_calc_error_title", "Hesaplama Hatası"), err_msg)
@@ -871,21 +960,32 @@ class GasFlowCalculatorApp:
 
                 self.log_message(t("log_calc_error").format(error=err_msg), level="ERROR")
         except queue.Empty:
-            self.root.after(100, self.check_calc_queue)
+            if getattr(self, "is_calculating", False):
+                self._calc_poll_id = self.root.after(100, self.check_calc_queue)
 
     def _update_warning_banner(self, result):
         self.results_panel.hide_warning()
         warnings = []
-        status = result.get("choked_status", "N/A")
-        if status not in ("OK", "N/A"):
+        choked_code = result.get("choked_code")
+        if choked_code in ("choked", "mach_warn"):
             warnings.append(t("warning_choked"))
+        elif choked_code is None:
+            status = result.get("choked_status", "N/A")
+            if status not in ("OK", "N/A", t("choked_status_ok")):
+                warnings.append(t("warning_choked"))
 
         if result.get("pressure_clamped"):
             warnings.append(t("warning_pressure_clamped"))
+        if result.get("length_clamped"):
+            warnings.append(t("warning_length_clamped"))
 
         phase_info = result.get("phase_info") or {}
         if phase_info.get("warning_level") in {"warning", "critical"}:
-            phase_msg = phase_info.get("warning_msg_tr")
+            warning_code = phase_info.get("warning_code")
+            if warning_code:
+                phase_msg = t(f"phase_warn_{warning_code}", phase_info.get("warning_msg_tr", ""))
+            else:
+                phase_msg = phase_info.get("warning_msg_tr")
             if phase_msg:
                 warnings.append(phase_msg)
 

@@ -3,20 +3,26 @@ from tkinter import filedialog, messagebox
 from translations import t
 
 
+def _csv_safe_cell(val):
+    if isinstance(val, str) and val.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + val
+    return val
+
+
 class ReportService:
     def __init__(self, app):
         self.app = app
 
     def save_report(self):
+        content = self.app.results_panel.get_report()
+        if not content or not str(content).strip():
+            messagebox.showwarning(t("dialog_info"), t("report_empty_warning"))
+            return
         path = filedialog.asksaveasfilename(
             defaultextension=".txt",
             filetypes=[("Text Files", "*.txt")],
         )
         if not path:
-            return
-        content = self.app.results_panel.get_report()
-        if not content or not str(content).strip():
-            messagebox.showwarning(t("dialog_info"), t("report_empty_warning"))
             return
         try:
             with open(path, "w", encoding="utf-8") as f:
@@ -36,6 +42,12 @@ class ReportService:
             messagebox.showinfo(t("dialog_info"), t("no_profile"))
             return
 
+        d_list = profile_data.get("distance", [])
+        p_list = profile_data.get("pressure", [])
+        v_list = profile_data.get("velocity", [])
+        if len({len(d_list), len(p_list), len(v_list)}) > 1 and hasattr(self.app, "log_message"):
+            self.app.log_message(t("profile_length_mismatch"), level="WARNING")
+
         path = filedialog.asksaveasfilename(
             defaultextension=".csv",
             filetypes=[("CSV Files", "*.csv")],
@@ -47,12 +59,8 @@ class ReportService:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
                 writer.writerow([t("col_distance"), t("col_pressure"), t("col_velocity")])
-                for dist, press, vel in zip(
-                    profile_data.get("distance", []),
-                    profile_data.get("pressure", []),
-                    profile_data.get("velocity", []),
-                ):
-                    writer.writerow([dist, press, vel])
+                for dist, press, vel in zip(d_list, p_list, v_list):
+                    writer.writerow([_csv_safe_cell(dist), _csv_safe_cell(press), _csv_safe_cell(vel)])
             messagebox.showinfo(t("dialog_success"), t("report_saved"))
         except Exception as e:
             messagebox.showerror(t("dialog_error"), str(e))

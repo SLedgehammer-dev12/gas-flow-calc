@@ -152,16 +152,17 @@ class SchematicDrawer:
     def draw_schematic(self, event=None):
         """Hesaplama hedefine ve duruma göre interaktif sistem şeması çizer."""
         canvas = self.app.schematic_canvas
+        if self._resize_after_id and hasattr(canvas, "after_cancel"):
+            try:
+                canvas.after_cancel(self._resize_after_id)
+            except Exception:
+                pass
+            self._resize_after_id = None
         if event is not None:
             size = (getattr(event, "width", None), getattr(event, "height", None))
             if size == self._last_size:
                 return
             self._last_size = size
-            if self._resize_after_id and hasattr(canvas, "after_cancel"):
-                try:
-                    canvas.after_cancel(self._resize_after_id)
-                except Exception:
-                    pass
             if hasattr(canvas, "after"):
                 self._resize_after_id = canvas.after(45, self._render_schematic_now)
                 return
@@ -169,6 +170,11 @@ class SchematicDrawer:
 
     def _render_schematic_now(self):
         canvas = self.app.schematic_canvas
+        try:
+            if hasattr(canvas, "winfo_exists") and not canvas.winfo_exists():
+                return
+        except Exception:
+            return
         canvas.delete("all")
 
         # Stile göre canvas arka planını güncelle
@@ -308,22 +314,26 @@ class SchematicDrawer:
 
             hw = card_w // 2
             card_x = max(hw + 4, pipe_x1 // 2)
-            self._info_card(canvas, card_x, mid_y - 78,
+            p_top_y = min(mid_y - 82, mid_y - pipe_half - 48)
+            t_top_y = min(mid_y - 42, mid_y - pipe_half - 10)
+            self._info_card(canvas, card_x, p_top_y,
                             title="P_in",
                             value=f"{p_in:.1f}",
                             unit=self.app.p_unit.get(),
                             color=C['known'], bg=card_bg['known'], width=card_w)
-            self._info_card(canvas, card_x, mid_y - 36,
+            self._info_card(canvas, card_x, t_top_y,
                             title="T",
                             value=f"{t_val:.1f}",
                             unit=self.app.t_unit.get(),
                             color=C['known'], bg=card_bg['known'], width=card_w)
             q_txt = f"{q_val:.2f}" if abs(q_val) < 100 else f"{q_val:.0f}"
-            self._info_card(canvas, card_x, mid_y + 58,
+            q_w = min(max(card_w, len(q_txt) * 7 + 22), max(card_w, pipe_x1 - 12))
+            q_x = max(q_w // 2 + 4, pipe_x1 // 2)
+            self._info_card(canvas, q_x, mid_y + 58,
                             title="Q",
                             value=q_txt,
                             unit=self.app.flow_unit.get(),
-                            color=C['known'], bg=card_bg['known'], width=card_w)
+                            color=C['known'], bg=card_bg['known'], width=q_w)
         except Exception:
             pass
 
@@ -331,7 +341,7 @@ class SchematicDrawer:
         try:
             total_fit = sum(self.get_int_value(v, 0) for v in self.app.fitting_counts.values())
             if total_fit > 0:
-                fx = pipe_x1 + (pipe_x2 - pipe_x1) * 0.22
+                fx = max(pipe_x1 + 36, pipe_x1 + (pipe_x2 - pipe_x1) * 0.22)
                 fy = mid_y - pipe_half - 24
                 self._rounded_rect(canvas, fx - 32, fy - 14, fx + 32, fy + 14, r=6,
                                    fill=card_bg['warning'], outline=C['warning'], width=2)
@@ -341,19 +351,20 @@ class SchematicDrawer:
             pass
 
         # ========== HEDEF BAZLI İÇERİK ==========
-        result = getattr(self.app, 'last_result', None) if state == 'completed' else None
+        raw_res = getattr(self.app, 'last_result', None)
+        result = raw_res if (state == 'completed' and isinstance(raw_res, dict) and not raw_res.get('error')) else None
 
         if target == TARGET_PRESSURE_DROP:
-            self._draw_pressure_drop_schematic(canvas, w, h, mid_y, pipe_x1, pipe_x2, pipe_half, C, result, card_bg)
+            self._draw_pressure_drop_schematic(canvas, w, h, mid_y, pipe_x1, pipe_x2, pipe_half, C, result, card_bg, grid_color)
         elif target == TARGET_MAX_LENGTH:
-            self._draw_max_length_schematic(canvas, w, h, mid_y, pipe_x1, pipe_x2, pipe_half, C, result, card_bg)
+            self._draw_max_length_schematic(canvas, w, h, mid_y, pipe_x1, pipe_x2, pipe_half, C, result, card_bg, grid_color)
         elif target == TARGET_MIN_DIAMETER:
             self._draw_min_diameter_schematic(canvas, w, h, mid_y, pipe_x1, pipe_x2, pipe_half, C, result, card_bg, grid_color)
 
     # ──────────────────────────────────────────────
     # Hedef bazlı detay çiziciler
     # ──────────────────────────────────────────────
-    def _draw_pressure_drop_schematic(self, canvas, w, h, mid_y, x1, x2, ph, C, result, card_bg):
+    def _draw_pressure_drop_schematic(self, canvas, w, h, mid_y, x1, x2, ph, C, result, card_bg, grid_color="#e0e0e0"):
 
         # Boru üstü: Çap etiketi
         D_val  = self.get_float_value(self.app.diam_var, 0)
@@ -401,13 +412,15 @@ class SchematicDrawer:
 
             # Hız badge
             v_col = C['warning'] if v_out > 20 else C['result']
-            self._rounded_rect(canvas, (x1+x2)/2 - 80, mid_y + 62, (x1+x2)/2 + 80, mid_y + 84,
+            v_txt = f"💨  v_in {v_in:.1f} m/s  →  v_out {v_out:.1f} m/s"
+            v_hw = max(84, min(max(84, (x2 - x1) // 2 + 20), len(v_txt) * 4 + 16))
+            self._rounded_rect(canvas, (x1+x2)/2 - v_hw, mid_y + 62, (x1+x2)/2 + v_hw, mid_y + 84,
                                 r=6, fill=card_bg['neutral'], outline=v_col, width=1)
             canvas.create_text((x1+x2)/2, mid_y + 73,
-                               text=f"💨  v_in {v_in:.1f} m/s  →  v_out {v_out:.1f} m/s",
+                               text=v_txt,
                                font=(self.font_family, 8, "bold"), fill=v_col)
 
-            self._draw_detail_bar(canvas, w, h, C, result, grid_color=card_bg['neutral'])
+            self._draw_detail_bar(canvas, w, h, C, result, grid_color=grid_color)
         else:
             # Bilinmeyen P_out
             out_w = min(110, max(84, w - x2 - 8))
@@ -416,7 +429,7 @@ class SchematicDrawer:
                             title="P_out", value="?", unit="",
                             color=C['unknown'], bg=card_bg['error'], width=out_w)
 
-    def _draw_max_length_schematic(self, canvas, w, h, mid_y, x1, x2, ph, C, result, card_bg):
+    def _draw_max_length_schematic(self, canvas, w, h, mid_y, x1, x2, ph, C, result, card_bg, grid_color="#e0e0e0"):
         # Boru üstü: Çap etiketi
         D_val = self.get_float_value(self.app.diam_var, 0)
         canvas.create_text((x1+x2)/2, mid_y,
@@ -448,7 +461,7 @@ class SchematicDrawer:
             ay = mid_y + ph + 8
             canvas.create_line(x1, ay, x2, ay, arrow=tk.BOTH, fill=C['result'], width=1)
 
-            self._draw_detail_bar(canvas, w, h, C, result, grid_color=card_bg['neutral'])
+            self._draw_detail_bar(canvas, w, h, C, result, grid_color=grid_color)
         else:
             ay = mid_y + ph + 8
             canvas.create_line(x1, ay, x2 - 30, ay, fill=C['unknown'], width=2, dash=(4,2))
@@ -492,14 +505,16 @@ class SchematicDrawer:
             v_pct   = min(1.0, vel_out / max(vel_lim, 0.001))
             v_col   = C['warning'] if v_pct > 0.9 else C['result']
 
-            self._rounded_rect(canvas, (x1+x2)/2 - 90, mid_y + 64, (x1+x2)/2 + 90, mid_y + 86,
+            vel_txt = f"💨 {vel_out:.1f} m/s  /  {vel_lim:.0f} m/s {t('schematic_limit')}  ({v_pct*100:.0f}%)"
+            vel_hw = max(90, min(max(90, (x2 - x1) // 2 + 20), len(vel_txt) * 4 + 16))
+            self._rounded_rect(canvas, (x1+x2)/2 - vel_hw, mid_y + 64, (x1+x2)/2 + vel_hw, mid_y + 86,
                                 r=6, fill=card_bg['neutral'], outline=v_col, width=1)
             canvas.create_text((x1+x2)/2, mid_y + 75,
-                               text=f"💨 {vel_out:.1f} m/s  /  {vel_lim:.0f} m/s {t('schematic_limit')}  ({v_pct*100:.0f}%)",
+                               text=vel_txt,
                                font=(self.font_family, 8, "bold"), fill=v_col)
 
             # Hız doluluk çubuğu
-            bx1, bx2 = (x1+x2)/2 - 90, (x1+x2)/2 + 90
+            bx1, bx2 = (x1+x2)/2 - vel_hw, (x1+x2)/2 + vel_hw
             self._gradient_bar(canvas, bx1, mid_y + 88, bx2, mid_y + 98, v_pct,
                                "#43a047", "#d32f2f")
 

@@ -1,3 +1,4 @@
+import math
 import tkinter as tk
 from tkinter import ttk
 from translations import t
@@ -37,16 +38,23 @@ class ToolTip(object):
                 return
             bbox = self.widget.bbox("insert")
             x, y, cx, cy = bbox if bbox else (0, 0, 0, 0)
+            x += self.widget.winfo_rootx() + 25
+            y += self.widget.winfo_rooty() + 20
+            sw = self.widget.winfo_screenwidth()
+            sh = self.widget.winfo_screenheight()
+            x = min(max(x, 0), max(0, sw - 220))
+            y = min(max(y, 0), max(0, sh - 80))
         except Exception:
-            x, y = 0, 0
-        x += self.widget.winfo_rootx() + 25
-        y += self.widget.winfo_rooty() + 20
+            return
+        colors = getattr(self.widget.winfo_toplevel(), "_colors", None) or {}
+        bg_col = colors.get("card", "#ffffe0")
+        fg_col = colors.get("txt_dark", "#000000")
         # creates a toplevel window
         self.tw = tk.Toplevel(self.widget)
         self.tw.wm_overrideredirect(True)
         self.tw.wm_geometry("+%d+%d" % (x, y))
         label = tk.Label(self.tw, text=self.text, justify='left',
-                       background="#ffffe0", foreground="#000000",
+                       background=bg_col, foreground=fg_col,
                        relief='solid', borderwidth=1,
                        wraplength=self.wrap_length)
         label.pack(ipadx=1)
@@ -117,8 +125,9 @@ class ValidationHelper:
             normalized = ValidationHelper.normalize_number(value_str)
             if not normalized:
                 return default
-            return float(normalized)
-        except ValueError:
+            val = float(normalized)
+            return val if math.isfinite(val) else None
+        except (ValueError, OverflowError):
             return None
     
     @staticmethod
@@ -127,8 +136,11 @@ class ValidationHelper:
             normalized = ValidationHelper.normalize_number(value_str)
             if not normalized:
                 return default
-            return int(float(normalized))
-        except ValueError:
+            val = float(normalized)
+            if not math.isfinite(val) or not val.is_integer():
+                return None
+            return int(val)
+        except (ValueError, OverflowError):
             return None
 
 
@@ -159,7 +171,8 @@ class ValidatedEntry(ttk.Entry):
         self.bind('<FocusOut>', self._on_focus_out)
         self.bind('<FocusIn>', self._on_focus_in)
         self.bind('<Leave>', self._hide_error_tooltip)
-        
+        self.bind('<Destroy>', self._hide_error_tooltip)
+
     def _resolve_theme_colors(self):
         app = self.winfo_toplevel()
         theme = getattr(app, "current_theme", "light")
@@ -242,35 +255,40 @@ class ValidatedEntry(ttk.Entry):
         
         try:
             if self.validation_type == "int":
-                value = int(float(normalized))
+                fval = float(normalized)
+                if not math.isfinite(fval) or not fval.is_integer():
+                    raise ValueError("Integer required")
+                value = int(fval)
             else:
                 value = float(normalized)
-        except ValueError:
-            self.error_message = t("val_invalid_format") if t("val_invalid_format") != "val_invalid_format" else "Geçersiz format"
+                if not math.isfinite(value):
+                    raise ValueError("Finite number required")
+        except (ValueError, OverflowError):
+            self.error_message = t("val_invalid_format", "Geçersiz format")
             self.is_valid = False
             self._set_error_style()
             return False
         
         if self.min_value is not None and value < self.min_value:
-            self.error_message = f"{t('val_min_value') if t('val_min_value') != 'val_min_value' else 'Min'}: {self.min_value}"
+            self.error_message = f"{t('val_min_value', 'Min')}: {self.min_value}"
             self.is_valid = False
             self._set_error_style()
             return False
             
         if self.max_value is not None and value > self.max_value:
-            self.error_message = f"{t('val_max_value') if t('val_max_value') != 'val_max_value' else 'Max'}: {self.max_value}"
+            self.error_message = f"{t('val_max_value', 'Max')}: {self.max_value}"
             self.is_valid = False
             self._set_error_style()
             return False
         
         if not self.allow_zero and value == 0:
-            self.error_message = t("val_no_zero") if t("val_no_zero") != "val_no_zero" else "Sıfır olamaz"
+            self.error_message = t("val_no_zero", "Sıfır olamaz")
             self.is_valid = False
             self._set_error_style()
             return False
         
         if not self.allow_negative and value < 0:
-            self.error_message = t("val_no_negative") if t("val_no_negative") != "val_no_negative" else "Negatif olamaz"
+            self.error_message = t("val_no_negative", "Negatif olamaz")
             self.is_valid = False
             self._set_error_style()
             return False
@@ -306,12 +324,17 @@ class ValidatedEntry(ttk.Entry):
             self.error_callback(self, None)
     
     def _show_error_tooltip(self, event=None):
-        if not self.error_message: return
-        if self.error_tooltip: return
-        if self.focus_get() != self: return
-        
-        x = self.winfo_rootx()
-        y = self.winfo_rooty() + self.winfo_height() + 2
+        try:
+            if not self.winfo_exists():
+                return
+            if not self.error_message or self.error_tooltip:
+                return
+            if self.focus_get() != self:
+                return
+            x = self.winfo_rootx()
+            y = self.winfo_rooty() + self.winfo_height() + 2
+        except tk.TclError:
+            return
         
         self.error_tooltip = tk.Toplevel(self)
         self.error_tooltip.wm_overrideredirect(True)
@@ -325,19 +348,10 @@ class ValidatedEntry(ttk.Entry):
         app = self.winfo_toplevel()
         font_family = getattr(app, "font_family", "Segoe UI")
         theme = getattr(app, "current_theme", "light")
-        
-        if theme == "dark":
-            tooltip_bg = "#4c1c1c"
-            tooltip_fg = "#ff8a80"
-            tooltip_border = "#c62828"
-        elif theme == "contrast":
+        _, _, tooltip_bg, tooltip_fg = self._resolve_theme_colors()
+        tooltip_border = "#ffffff" if theme == "contrast" else tooltip_fg
+        if theme == "contrast":
             tooltip_bg = "#000000"
-            tooltip_fg = "#ffffff"
-            tooltip_border = "#ffffff"
-        else:
-            tooltip_bg = "#ffcdd2"
-            tooltip_fg = "#b71c1c"
-            tooltip_border = "#b71c1c"
             
         label = tk.Label(
             self.error_tooltip, 

@@ -14,16 +14,27 @@ class UpdateService:
     def __init__(self, app):
         self.app = app
         self.last_download_path = None
+        self._last_asset_info = None
+        self._busy_lock = threading.RLock()
         self.updater = Updater(self.app.log_message)
+
+    def _get_busy_lock(self):
+        lock = getattr(self, "_busy_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._busy_lock = lock
+        return lock
 
     def _run_on_ui(self, fn):
         root = getattr(self.app, "root", None)
         if root is not None and hasattr(root, "after"):
             try:
+                if hasattr(root, "winfo_exists") and not root.winfo_exists():
+                    return
                 root.after(0, fn)
                 return
             except Exception:
-                pass
+                return
         fn()
 
     def silent_check(self, async_mode=False):
@@ -41,7 +52,10 @@ class UpdateService:
             self.app.log_message(f"Silent update check failed: {e}", level="WARNING")
 
     def check(self, async_mode=False):
+        lock = self._get_busy_lock()
         if async_mode:
+            if not lock.acquire(blocking=False):
+                return
             self.app.log_message(t("update_checking"))
             def _worker():
                 try:
@@ -50,14 +64,17 @@ class UpdateService:
                 except Exception as e:
                     err = str(e)
                     self._run_on_ui(lambda: messagebox.showerror(t("dialog_error"), err))
+                finally:
+                    lock.release()
             threading.Thread(target=_worker, daemon=True).start()
             return
-        try:
-            self.app.log_message(t("update_checking"))
-            info = self.updater.check_for_update(current_version=APP_VERSION)
-            self._handle_check_result(info, async_mode=False)
-        except Exception as e:
-            messagebox.showerror(t("dialog_error"), str(e))
+        with lock:
+            try:
+                self.app.log_message(t("update_checking"))
+                info = self.updater.check_for_update(current_version=APP_VERSION)
+                self._handle_check_result(info, async_mode=False)
+            except Exception as e:
+                messagebox.showerror(t("dialog_error"), str(e))
 
     def _handle_check_result(self, info, async_mode=False):
         if not info:
@@ -77,7 +94,10 @@ class UpdateService:
             messagebox.showinfo(t("dialog_update"), t("update_up_to_date"))
 
     def download_latest(self, async_mode=False):
+        lock = self._get_busy_lock()
         if async_mode:
+            if not lock.acquire(blocking=False):
+                return
             def _fetch_info():
                 try:
                     asset_info = self.updater.get_latest_asset_info()
@@ -85,23 +105,37 @@ class UpdateService:
                 except Exception as e:
                     err = str(e)
                     self._run_on_ui(lambda: messagebox.showerror(t("dialog_error"), err))
+                finally:
+                    lock.release()
             threading.Thread(target=_fetch_info, daemon=True).start()
             return
-        try:
-            asset_info = self.updater.get_latest_asset_info()
-            self._prompt_and_download(asset_info, async_mode=False)
-        except Exception as e:
-            messagebox.showerror(t("dialog_error"), str(e))
+        with lock:
+            try:
+                asset_info = self.updater.get_latest_asset_info()
+                self._prompt_and_download(asset_info, async_mode=False)
+            except Exception as e:
+                messagebox.showerror(t("dialog_error"), str(e))
 
     def _prompt_and_download(self, asset_info, async_mode=False):
         if not asset_info:
             messagebox.showinfo(t("dialog_info"), t("update_no_asset"))
             return
+        self._last_asset_info = asset_info
         filename = self._get_filename(asset_info)
+        ext = os.path.splitext(filename or "")[1].lower()
+        if ext == ".dmg":
+            default_ext = ".dmg"
+            filetypes = [("DMG files", "*.dmg"), ("All files", "*.*")]
+        elif ext == ".exe":
+            default_ext = ".exe"
+            filetypes = [("Exe files", "*.exe"), ("All files", "*.*")]
+        else:
+            default_ext = ext or ".zip"
+            filetypes = [("Zip files", "*.zip"), ("Exe files", "*.exe"), ("DMG files", "*.dmg"), ("All files", "*.*")]
         save_path = filedialog.asksaveasfilename(
             initialfile=filename or "Gas_Flow_Calc_Update.zip",
-            defaultextension=".zip",
-            filetypes=[("Zip files", "*.zip"), ("Exe files", "*.exe"), ("All files", "*.*")],
+            defaultextension=default_ext,
+            filetypes=filetypes,
         )
         if not save_path:
             self.app.log_message(t("update_download_cancelled"), level="INFO")
@@ -109,6 +143,9 @@ class UpdateService:
 
         self.app.log_message(t("update_downloading"))
         if async_mode:
+            lock = self._get_busy_lock()
+            if not lock.acquire(blocking=False):
+                return
             def _dl_worker():
                 try:
                     asset_path = self.updater.download_latest_asset(destination_path=save_path)
@@ -116,6 +153,8 @@ class UpdateService:
                 except Exception as e:
                     err = str(e)
                     self._run_on_ui(lambda: messagebox.showerror(t("dialog_error"), err))
+                finally:
+                    lock.release()
             threading.Thread(target=_dl_worker, daemon=True).start()
         else:
             asset_path = self.updater.download_latest_asset(destination_path=save_path)
@@ -125,6 +164,13 @@ class UpdateService:
         if asset_path:
             self.last_download_path = asset_path
             if asset_path.lower().endswith(".zip"):
+                if getattr(sys, "frozen", False):
+                    messagebox.showwarning(
+                        t("dialog_info"),
+                        t("update_frozen_zip_blocked"),
+                    )
+                    self._open_folder(asset_path)
+                    return
                 if messagebox.askyesno(t("dialog_info"),
                     f"{t('update_downloaded')}: {asset_path}\n\n{t('update_apply_ask')}"):
                     if not prompt_for_admin_password(self.app.root):
@@ -150,8 +196,9 @@ class UpdateService:
                 os.startfile(path)
             else:
                 subprocess.Popen(["xdg-open", path])
-        except Exception:
-            pass
+        except Exception as e:
+            if hasattr(self.app, "log_message"):
+                self.app.log_message(f"Dosya/klasor acilamadi ({path}): {e}", level="WARNING")
 
     def _open_folder(self, filepath):
         folder = os.path.dirname(os.path.abspath(filepath))
@@ -169,6 +216,9 @@ class UpdateService:
             messagebox.showinfo(t("dialog_info"), t("config_not_found").format(path=cfg_path))
 
     def apply_update_from_file(self):
+        if getattr(sys, "frozen", False):
+            messagebox.showwarning(t("dialog_info"), t("update_frozen_zip_blocked"))
+            return
         if not prompt_for_admin_password(self.app.root):
             return
         path = filedialog.askopenfilename(filetypes=[("Zip Files", "*.zip")])
@@ -177,16 +227,31 @@ class UpdateService:
         self._apply_update(path)
 
     def _apply_update(self, zip_path):
-        try:
-            target_dir = get_install_dir()
-            info = self.updater.apply_update_from_zip(zip_path, target_dir)
-            backup = info.get("backup_dir") if info else None
-            msg = t("update_applied_msg")
-            if backup:
-                msg += f"\n\n{t('update_backup_label')}: {backup}"
-            messagebox.showinfo(t("dialog_update"), msg)
-        except Exception as e:
-            messagebox.showerror(t("update_error_title"), str(e))
+        if getattr(sys, "frozen", False):
+            messagebox.showwarning(t("update_error_title"), t("update_frozen_zip_blocked"))
+            return
+        with self._get_busy_lock():
+            try:
+                asset_info = getattr(self, "_last_asset_info", None)
+                last_dl = getattr(self, "last_download_path", None)
+                if (
+                    asset_info
+                    and asset_info.get("expected_sha256")
+                    and last_dl
+                    and os.path.abspath(zip_path) == os.path.abspath(last_dl)
+                ):
+                    self.updater._verify_file_hash(zip_path, asset_info)
+                target_dir = get_install_dir()
+                info = self.updater.apply_update_from_zip(zip_path, target_dir)
+                backup = info.get("backup_dir") if info else None
+                msg = t("update_applied_msg")
+                if backup:
+                    msg += f"\n\n{t('update_backup_label')}: {backup}"
+                messagebox.showinfo(t("dialog_update"), msg)
+            except Exception as e:
+                messagebox.showerror(t("update_error_title"), str(e))
 
     def apply_update(self, zip_path):
+        if not prompt_for_admin_password(self.app.root):
+            return
         self._apply_update(zip_path)

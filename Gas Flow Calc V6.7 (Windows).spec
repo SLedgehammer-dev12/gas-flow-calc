@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for Windows — standalone .exe
 
+import glob
 import os
 import sys
 
@@ -12,10 +13,10 @@ from release_metadata import get_versioned_exe_stem
 APP_EXE_STEM = get_versioned_exe_stem()
 PYTHON_DLLS_DIR = os.path.join(sys.base_prefix, "DLLs")
 SSL_RUNTIME_BINARIES = []
-for dll_name in ("_ssl.pyd", "libssl-3.dll", "libcrypto-3.dll"):
-    dll_path = os.path.join(PYTHON_DLLS_DIR, dll_name)
-    if os.path.isfile(dll_path):
-        SSL_RUNTIME_BINARIES.append((dll_path, "."))
+for pattern in ("_ssl.pyd", "libssl-3*.dll", "libcrypto-3*.dll"):
+    for dll_path in sorted(glob.glob(os.path.join(PYTHON_DLLS_DIR, pattern))):
+        if os.path.isfile(dll_path):
+            SSL_RUNTIME_BINARIES.append((dll_path, "."))
 
 a = Analysis(
     ['main.py'],

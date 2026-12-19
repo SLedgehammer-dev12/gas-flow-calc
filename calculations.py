@@ -40,6 +40,7 @@ from flow.utils import (
     WARN_PHASE_UNKNOWN,
 )
 from thermo.utils import (
+    COOLPROP_LOCK,
     cp_propssi, cp_abstract_state, build_gas_name_lookup,
     normalize_gas_name as thermo_normalize_gas_name,
     get_pure_component_props,
@@ -67,6 +68,10 @@ class GasFlowCalculator:
         self._cache_lock = threading.Lock()
         self._last_composition_hash = None
         self._sorted_pipes_cache = {}
+
+    @staticmethod
+    def _pressure_cache_key(P):
+        return round(P, 2) if abs(P) < 5e4 else round(P, -1)
 
     def set_log_callback(self, callback):
         """Log mesajlarını dışarıya (örn. GUI) iletmek için callback fonksiyonu.
@@ -131,10 +136,12 @@ class GasFlowCalculator:
         if not inputs.get("mole_fractions"):
             raise ValueError("Gaz bilesimi bos olamaz.")
         for key in ("P_in", "T", "flow_rate", "L", "roughness", "total_k"):
-            if key in inputs and inputs[key] is not None and not math.isfinite(float(inputs[key])):
-                raise ValueError(f"Gecersiz sayisal girdi ({key}).")
-        if inputs.get("P_in", 0) <= 0:
-            raise ValueError("Giris basinci pozitif olmalidir.")
+            if key in inputs:
+                raw = inputs[key]
+                if raw is None or not math.isfinite(float(raw)):
+                    raise ValueError(f"Gecersiz sayisal girdi ({key}).")
+        if inputs.get("P_in", 0) <= MIN_PRESSURE_PA:
+            raise ValueError(f"Giris basinci en az {MIN_PRESSURE_PA:.0f} Pa olmalidir.")
         if inputs.get("T", 0) <= 0:
             raise ValueError("Sicaklik pozitif olmalidir.")
         if inputs.get("flow_rate", 0) <= 0:
@@ -257,17 +264,18 @@ class GasFlowCalculator:
             summary = None
         else:
             try:
-                state = cp_abstract_state("HEOS", "&".join(normalized.keys()))
-                state.set_mole_fractions(list(normalized.values()))
-                state.build_phase_envelope("")
-                envelope = state.get_phase_envelope_data()
-                t_crit = None
-                try:
-                    cpts = state.all_critical_points()
-                    if cpts:
-                        t_crit = float(cpts[0].T)
-                except Exception:
+                with COOLPROP_LOCK:
+                    state = cp_abstract_state("HEOS", "&".join(normalized.keys()))
+                    state.set_mole_fractions(list(normalized.values()))
+                    state.build_phase_envelope("")
+                    envelope = state.get_phase_envelope_data()
                     t_crit = None
+                    try:
+                        cpts = state.all_critical_points()
+                        if cpts:
+                            t_crit = float(cpts[0].T)
+                    except Exception:
+                        t_crit = None
                 summary = {
                     "T_min": min(envelope.T),
                     "T_max": max(envelope.T),
@@ -383,7 +391,7 @@ class GasFlowCalculator:
         precomputed_vapor_quality=None,
     ):
         normalized = self.normalize_mole_fractions(mole_fractions)
-        phase_cache_key = (round(P, -1), round(T, 2), self._phase_envelope_key(normalized))
+        phase_cache_key = (self._pressure_cache_key(P), round(T, 2), self._phase_envelope_key(normalized))
         if precomputed_phase_code is None:
             with self._cache_lock:
                 if phase_cache_key in self._phase_cache:
@@ -400,19 +408,20 @@ class GasFlowCalculator:
             vapor_quality = precomputed_vapor_quality
         elif state is not None:
             try:
-                try:
-                    state.unspecify_phase()
-                except Exception as e:
-                    self.log(f"unspecify_phase basarisiz: {e}", level="WARNING")
-                state.update(CP.PT_INPUTS, P, T)
-                phase_code = int(state.phase())
-                if phase_code == CP.iphase_twophase:
+                with COOLPROP_LOCK:
                     try:
-                        quality_value = state.Q()
-                        if 0.0 <= quality_value <= 1.0:
-                            vapor_quality = quality_value
-                    except ValueError:
-                        vapor_quality = None
+                        state.unspecify_phase()
+                    except Exception as e:
+                        self.log(f"unspecify_phase basarisiz: {e}", level="WARNING")
+                    state.update(CP.PT_INPUTS, P, T)
+                    phase_code = int(state.phase())
+                    if phase_code == CP.iphase_twophase:
+                        try:
+                            quality_value = state.Q()
+                            if 0.0 <= quality_value <= 1.0:
+                                vapor_quality = quality_value
+                        except ValueError:
+                            vapor_quality = None
             except ValueError as exc:
                 fallback_reason = str(exc)
                 phase_code = CP.iphase_unknown
@@ -469,6 +478,7 @@ class GasFlowCalculator:
                 "phase_label_tr": PHASE_LABEL_LIQUID,
                 "vapor_quality": None,
                 "warning_level": "warning",
+                "warning_code": "liquid",
                 "warning_msg_tr": WARN_LIQUID_DETECTED,
                 "phase_code": phase_code,
             }
@@ -478,6 +488,7 @@ class GasFlowCalculator:
                 significant = [item["gas"] for item in low_temperature_components if item["fraction"] >= 0.01]
                 component_text = ", ".join(significant or [low_temperature_components[0]["gas"]])
                 phase_info["warning_level"] = "critical"
+                phase_info["warning_code"] = None
                 phase_info["warning_msg_tr"] = WARN_CRYOGENIC_RISK.format(component_text=component_text)
                 phase_info["solid_risk_components"] = low_temperature_components
         elif phase_code == CP.iphase_twophase:
@@ -489,11 +500,13 @@ class GasFlowCalculator:
                 "phase_label_tr": PHASE_LABEL_TWO_PHASE,
                 "vapor_quality": vapor_quality,
                 "warning_level": warning_level,
+                "warning_code": "two_phase",
                 "warning_msg_tr": WARN_TWO_PHASE,
                 "phase_code": phase_code,
             }
             if envelope_hint:
                 phase_info["phase_detection_source"] = "envelope"
+                phase_info["warning_code"] = "two_phase_envelope"
                 phase_info["warning_msg_tr"] = WARN_TWO_PHASE_ENVELOPE
         elif phase_code in (CP.iphase_supercritical, CP.iphase_critical_point):
             phase_info = {
@@ -505,12 +518,15 @@ class GasFlowCalculator:
                 "phase_code": phase_code,
             }
         else:
+            warning_code = "unknown"
             if low_temperature_components:
                 significant = [item["gas"] for item in low_temperature_components if item["fraction"] >= 0.01]
                 component_text = ", ".join(significant or [low_temperature_components[0]["gas"]])
                 warning_message = WARN_LOW_TEMP_SOLID.format(component_text=component_text)
+                warning_code = None
             elif fallback_reason:
                 warning_message = WARN_PT_NOT_SOLVED
+                warning_code = "pt_unsolved"
             else:
                 warning_message = WARN_PHASE_UNKNOWN
 
@@ -519,6 +535,7 @@ class GasFlowCalculator:
                 "phase_label_tr": PHASE_LABEL_UNKNOWN,
                 "vapor_quality": vapor_quality,
                 "warning_level": "critical" if low_temperature_components else "warning",
+                "warning_code": warning_code,
                 "warning_msg_tr": warning_message,
                 "phase_code": phase_code,
                 "solid_risk_components": low_temperature_components or None,
@@ -681,38 +698,39 @@ class GasFlowCalculator:
         return (CP.iphase_gas, CP.iphase_liquid)
 
     def _update_state_with_phase_fallback(self, state, P, T, mole_fractions, phase_info=None):
-        try:
-            state.unspecify_phase()
-        except Exception as e:
-            self.log(f"unspecify_phase (fallback) basarisiz: {e}", level="WARNING")
+        with COOLPROP_LOCK:
+            try:
+                state.unspecify_phase()
+            except Exception as e:
+                self.log(f"unspecify_phase (fallback) basarisiz: {e}", level="WARNING")
 
-        try:
-            state.update(CP.PT_INPUTS, P, T)
-            return {"mode": "direct", "imposed_phase": None}
-        except ValueError as direct_error:
-            resolved_phase_info = phase_info
-            if resolved_phase_info is None:
-                if mole_fractions:
-                    resolved_phase_info = self.detect_phase(P, T, mole_fractions, state=None)
-                else:
-                    resolved_phase_info = {"phase": "unknown", "solid_risk_components": []}
-            phase_hint = resolved_phase_info.get("phase")
-            low_temperature_components = resolved_phase_info.get("solid_risk_components") or []
-            last_error = direct_error
+            try:
+                state.update(CP.PT_INPUTS, P, T)
+                return {"mode": "direct", "imposed_phase": None}
+            except ValueError as direct_error:
+                resolved_phase_info = phase_info
+                if resolved_phase_info is None:
+                    if mole_fractions:
+                        resolved_phase_info = self.detect_phase(P, T, mole_fractions, state=None)
+                    else:
+                        resolved_phase_info = {"phase": "unknown", "solid_risk_components": []}
+                phase_hint = resolved_phase_info.get("phase")
+                low_temperature_components = resolved_phase_info.get("solid_risk_components") or []
+                last_error = direct_error
 
-            for imposed_phase in self._state_phase_candidates(phase_hint, low_temperature_components):
-                try:
+                for imposed_phase in self._state_phase_candidates(phase_hint, low_temperature_components):
                     try:
-                        state.unspecify_phase()
-                    except Exception as e:
-                        self.log(f"unspecify_phase (candidate {imposed_phase}) basarisiz: {e}", level="DEBUG")
-                    state.specify_phase(imposed_phase)
-                    state.update(CP.PT_INPUTS, P, T)
-                    return {"mode": "imposed", "imposed_phase": imposed_phase}
-                except Exception as imposed_error:
-                    last_error = imposed_error
+                        try:
+                            state.unspecify_phase()
+                        except Exception as e:
+                            self.log(f"unspecify_phase (candidate {imposed_phase}) basarisiz: {e}", level="DEBUG")
+                        state.specify_phase(imposed_phase)
+                        state.update(CP.PT_INPUTS, P, T)
+                        return {"mode": "imposed", "imposed_phase": imposed_phase}
+                    except Exception as imposed_error:
+                        last_error = imposed_error
 
-            raise last_error
+                raise last_error
 
     def _approximate_two_phase_split_properties(self, P, T, mole_fractions, phase_info):
         # shortcut: bulk-composition metastable split fallback; upgrade with full VLE flash if CoolProp fails
@@ -786,9 +804,24 @@ class GasFlowCalculator:
         )
         return self._approximate_two_phase_split_properties(P, T, mole_fractions, phase_info)
 
+    def _coolprop_pr_fallback(self, P, T, mole_fractions, standard_density, cache_key, error):
+        self.log(
+            "CoolProp PT flash cozulmedi; Peng-Robinson fallback ile hesap devam ediyor.",
+            "WARNING",
+        )
+        props = self.calculate_cubic_eos_props(P, T, mole_fractions, "PR")
+        if standard_density and standard_density > 0:
+            props["standard_density"] = standard_density
+        props["viscosity_fallback"] = True
+        props["thermo_fallback"] = True
+        props["fallback_reason"] = str(error)
+        with self._cache_lock:
+            self._cache_put(self._thermo_cache, cache_key, props)
+        return dict(props)
+
     def calculate_coolprop_properties(self, P, T, mixture, state=None, mole_fractions=None):
         # Termodinamik özellik cache’i: aynı (P, T, mixture) üçlüsü için tekrar hesaplama
-        cache_key = (round(P, -1), round(T, 2), mixture)
+        cache_key = (self._pressure_cache_key(P), round(T, 2), mixture)
         with self._cache_lock:
             if cache_key in self._thermo_cache:
                 return dict(self._thermo_cache[cache_key])
@@ -807,88 +840,94 @@ class GasFlowCalculator:
         standard_density = self._get_std_density(mixture, MW_mix=mw_est)
         if state:
             try:
-                state_resolution = self._update_state_with_phase_fallback(
-                    state,
-                    P,
-                    T,
-                    mole_fractions or {},
-                    phase_info=None,
-                )
-                density = state.rhomass()
-                MW_mix = state.molar_mass() * 1000
+                with COOLPROP_LOCK:
+                    state_resolution = self._update_state_with_phase_fallback(
+                        state,
+                        P,
+                        T,
+                        mole_fractions or {},
+                        phase_info=None,
+                    )
+                    density = state.rhomass()
+                    MW_mix = state.molar_mass() * 1000
+                    try:
+                        viscosity = state.viscosity()
+                    except Exception:
+                        viscosity_fallback = True
+                        viscosity = (
+                            self._lee_gonzalez_eakin_viscosity(T, density, MW_mix)
+                            if density > 0
+                            else 1.5e-5 * math.sqrt(max(MW_mix, 1.0) / 16.04)
+                        )
+                    try:
+                        Cp = state.cpmass() / 1000
+                        Cv = state.cvmass() / 1000
+                    except ValueError:
+                        if mole_fractions:
+                            norm_mf = self.normalize_mole_fractions(mole_fractions)
+                            Cp, Cv = calculate_mixture_cp_cv(
+                                T, ((g, f, get_pure_component_props(g)["MW"]) for g, f in norm_mf.items())
+                            )
+                        else:
+                            Cp, Cv = 2.2, 1.7
+                    try:
+                        Z = state.compressibility_factor()
+                    except ValueError:
+                        Z = (
+                            (P * MW_mix * G_PER_MOL_TO_KG_PER_MOL) / (density * R_J_MOL_K * T)
+                            if density > 0 else 1.0
+                        )
+                    thermo_fallback = state_resolution["mode"] != "direct"
+                    if state_resolution["mode"] == "direct":
+                        try:
+                            cp_phase_code = int(state.phase())
+                            if cp_phase_code == CP.iphase_twophase:
+                                q_val = state.Q()
+                                if 0.0 <= q_val <= 1.0:
+                                    cp_vapor_quality = q_val
+                        except Exception:
+                            cp_phase_code = None
+
+                    # Sonic Velocity
+                    try:
+                        sonic_velocity = state.speed_sound()
+                    except ValueError:
+                        gamma = Cp / Cv if Cv > 0 else 1.3
+                        sonic_velocity = ideal_gas_sonic_velocity(gamma, Z, T, MW_mix)
+
+            except (ValueError, RuntimeError) as e:
+                if mole_fractions is not None:
+                    return self._coolprop_pr_fallback(P, T, mole_fractions, standard_density, cache_key, e)
+                return self.calculate_coolprop_properties(P, T, mixture, state=None, mole_fractions=None)
+        else:
+            # AbstractState yok, doğrudan PropsSI — standart yoğunluk cache’den zaten geldi
+            try:
+                MW_mix = cp_propssi('M', 'P', P, 'T', T, mixture) * 1000
+                thermo_fallback = False
+                density = cp_propssi('D', 'P', P, 'T', T, mixture)
+
                 try:
-                    viscosity = state.viscosity()
+                    viscosity = cp_propssi('V', 'P', P, 'T', T, mixture)
                 except Exception:
                     viscosity_fallback = True
-                    viscosity = (
-                        self._lee_gonzalez_eakin_viscosity(T, density, MW_mix)
-                        if density > 0
-                        else 1.5e-5 * math.sqrt(max(MW_mix, 1.0) / 16.04)
-                    )
-                Cp = state.cpmass() / 1000
-                Cv = state.cvmass() / 1000
-                Z = state.compressibility_factor()
-                thermo_fallback = state_resolution["mode"] != "direct"
-                if state_resolution["mode"] == "direct":
-                    try:
-                        cp_phase_code = int(state.phase())
-                        if cp_phase_code == CP.iphase_twophase:
-                            q_val = state.Q()
-                            if 0.0 <= q_val <= 1.0:
-                                cp_vapor_quality = q_val
-                    except Exception:
-                        cp_phase_code = None
-                
-                # Standart yoğunluk artık cache’den geliyor (yukarıda hesaplanıyor)
-                
-                # Sonic Velocity
-                try: 
-                    sonic_velocity = state.speed_sound()
+                    if density > 0:
+                        viscosity = self._lee_gonzalez_eakin_viscosity(T, density, MW_mix)
+                    else:
+                        viscosity = 1.5e-5 * math.sqrt(MW_mix / 16.04)
+
+                Cp = cp_propssi('C', 'P', P, 'T', T, mixture) / 1000
+                Cv = cp_propssi('O', 'P', P, 'T', T, mixture) / 1000
+                Z = cp_propssi('Z', 'P', P, 'T', T, mixture)
+
+                try:
+                    sonic_velocity = cp_propssi('A', 'P', P, 'T', T, mixture)
                 except ValueError:
                     gamma = Cp / Cv if Cv > 0 else 1.3
                     sonic_velocity = ideal_gas_sonic_velocity(gamma, Z, T, MW_mix)
-                
-            except ValueError as e:
-                 if mole_fractions is not None:
-                     self.log(
-                         "CoolProp PT flash cozulmedi; Peng-Robinson fallback ile hesap devam ediyor.",
-                         "WARNING",
-                     )
-                     props = self.calculate_cubic_eos_props(P, T, mole_fractions, "PR")
-                     if standard_density and standard_density > 0:
-                         props["standard_density"] = standard_density
-                     props["viscosity_fallback"] = True
-                     props["thermo_fallback"] = True
-                     props["fallback_reason"] = str(e)
-                     with self._cache_lock:
-                         self._cache_put(self._thermo_cache, cache_key, props)
-                     return props
-                 return self.calculate_coolprop_properties(P, T, mixture, state=None, mole_fractions=None)
-        else:
-            # AbstractState yok, doğrudan PropsSI — standart yoğunluk cache’den zaten geldi
-            
-            MW_mix = cp_propssi('M', 'P', P, 'T', T, mixture) * 1000
-            thermo_fallback = False
-            density = cp_propssi('D', 'P', P, 'T', T, mixture)
-
-            try:
-                viscosity = cp_propssi('V', 'P', P, 'T', T, mixture)
-            except Exception:
-                viscosity_fallback = True
-                if density > 0:
-                    viscosity = self._lee_gonzalez_eakin_viscosity(T, density, MW_mix)
-                else:
-                    viscosity = 1.5e-5 * math.sqrt(MW_mix / 16.04)
-            
-            Cp = cp_propssi('C', 'P', P, 'T', T, mixture) / 1000
-            Cv = cp_propssi('O', 'P', P, 'T', T, mixture) / 1000
-            Z = cp_propssi('Z', 'P', P, 'T', T, mixture)
-            
-            try:
-                sonic_velocity = cp_propssi('A', 'P', P, 'T', T, mixture)
-            except ValueError:
-                gamma = Cp / Cv if Cv > 0 else 1.3
-                sonic_velocity = ideal_gas_sonic_velocity(gamma, Z, T, MW_mix)
+            except (ValueError, RuntimeError) as e:
+                if mole_fractions is not None:
+                    return self._coolprop_pr_fallback(P, T, mole_fractions, standard_density, cache_key, e)
+                raise
 
         props = {
             "MW": MW_mix, "Cp": Cp, "Cv": Cv, "Z": Z,
@@ -957,7 +996,7 @@ class GasFlowCalculator:
                     break
                 rho_r_new = rho_r - f / df
                 rho_r_new = min(max(rho_r_new, 0.5 * rho_r), min(5.0, max(2.0 * rho_r, 3.0)))
-                if abs(rho_r_new - rho_r) < DAK_RHO_R_CONVERGENCE:
+                if abs(rho_r_new - rho_r) < DAK_RHO_R_CONVERGENCE and abs(_dak_residual(rho_r_new)[0]) < 1e-6:
                     rho_r = rho_r_new
                     converged = True
                     break
@@ -1000,6 +1039,7 @@ class GasFlowCalculator:
         return {
             "MW": MW_mix, "Cp": Cp_mix, "Cv": Cv_mix, "Z": Z, "density": density,
             "viscosity": viscosity, "standard_density": standard_density,
+            "viscosity_fallback": False, "thermo_fallback": False,
             "Ppc": Ppc, "Tpc": Tpc, "Pr": Pr, "Tr": Tr,
             "sonic_velocity": sonic_velocity
         }
@@ -1048,13 +1088,14 @@ class GasFlowCalculator:
                 state.calc_density(2)  # retry liquid root if vapor failed
         else:
             state.calc_density()
-        state.calc_properties()
         state.calc_molar_mass()
+        state.calc_properties()
 
+        ierr = getattr(state, "ierr", 0)
         Z = state.z
         MW_mix = state.mm
         density_kg_m3 = state.d * MW_mix
-        if not (math.isfinite(Z) and Z > 0 and math.isfinite(MW_mix) and MW_mix > 0 and math.isfinite(density_kg_m3) and density_kg_m3 > 0):
+        if ierr != 0 or not (math.isfinite(Z) and Z > 0 and math.isfinite(MW_mix) and MW_mix > 0 and math.isfinite(density_kg_m3) and density_kg_m3 > 0):
             raise ValueError(f"AGA-8 ({eos_type}) gecerli yogunluk/Z yakinsayamadi (P={P/BAR_TO_PA:.1f} bara, T={T:.1f} K).")
         standard_density = calculate_standard_density(MW_mix)
 
@@ -1184,8 +1225,8 @@ class GasFlowCalculator:
         total_k = float(inputs.get('total_k', 0.0) or 0.0)
         kv = float(inputs.get('ball_valve_kv', 0.0) or 0.0)
         count = int(inputs.get('ball_valve_count', 0) or 0)
-        if kv > 0 and count > 0 and D_inner_mm > 0:
-            base_k = float(inputs.get('base_k', total_k) or 0.0)
+        if kv > 0 and count > 0 and D_inner_mm > 0 and ('base_k' in inputs or total_k == 0.0):
+            base_k = float(inputs.get('base_k', 0.0) or 0.0)
             return base_k + count * 1.5989e-3 * (D_inner_mm ** 4) / (kv ** 2)
         return total_k
 
@@ -1302,7 +1343,11 @@ class GasFlowCalculator:
                     pressure_clamped = True
             else:
                 liquid_phase = current_phase["phase"] == "liquid"
-                incompressible_gas = (flow_mode == FLOW_MODE_INCOMPRESSIBLE and not liquid_phase)
+                incompressible_gas = (
+                    flow_mode == FLOW_MODE_INCOMPRESSIBLE
+                    and phase_info_inlet["phase"] in {"gas", "supercritical"}
+                    and not liquid_phase
+                )
                 if incompressible_gas:
                     density = fixed_density
                     viscosity = fixed_viscosity
@@ -1313,8 +1358,8 @@ class GasFlowCalculator:
                     if P_current - segment["dp_total"] < MIN_PRESSURE_PA:
                         pressure_clamped = True
                 else:
-                    # 2-stage midpoint (Heun) integration + momentum acceleration for variable-density flow
-                    if props_curr is None or P_props_curr is None or round(P_props_curr, -1) != round(P_current, -1):
+                    # 2-stage midpoint (Heun) integration + damped momentum acceleration for variable-density flow
+                    if props_curr is None or P_props_curr is None or self._pressure_cache_key(P_props_curr) != self._pressure_cache_key(P_current):
                         props_curr = self.calculate_thermo_properties(P_current, T, mole_fractions, library_choice, cp_state)
                         P_props_curr = P_current
                     rho_curr = props_curr["density"]
@@ -1322,28 +1367,51 @@ class GasFlowCalculator:
                     seg_pred = self._single_phase_segment_loss(
                         m_dot, rho_curr, mu_curr, dL, D_m, A, relative_roughness, K_seg,
                     )
-                    if seg_pred["dp_total"] >= 0.005 * P_current:
-                        P_mid = max(MIN_PRESSURE_PA, P_current - 0.5 * seg_pred["dp_total"])
-                        props_mid = self.calculate_thermo_properties(P_mid, T, mole_fractions, library_choice, cp_state)
-                        segment = self._single_phase_segment_loss(
-                            m_dot, props_mid["density"], props_mid["viscosity"],
-                            dL, D_m, A, relative_roughness, K_seg,
-                        )
-                    else:
-                        segment = seg_pred
+                    P_mid = max(MIN_PRESSURE_PA, P_current - 0.5 * seg_pred["dp_total"])
+                    props_mid = self.calculate_thermo_properties(P_mid, T, mole_fractions, library_choice, cp_state)
+                    segment = self._single_phase_segment_loss(
+                        m_dot, props_mid["density"], props_mid["viscosity"],
+                        dL, D_m, A, relative_roughness, K_seg,
+                    )
                     P_next = max(MIN_PRESSURE_PA, P_current - segment["dp_total"])
+                    if P_current - segment["dp_total"] < MIN_PRESSURE_PA:
+                        pressure_clamped = True
                     accel_tol = max(1.0, 1e-4 * P_current)
-                    for _ in range(2):
+                    prev_dp_accel = 0.0
+                    for i_acc in range(8):
+                        if P_next <= MIN_PRESSURE_PA:
+                            capped_accel = prev_dp_accel if i_acc > 0 else min(
+                                max(0.0, self._liquid_acceleration_loss(m_dot, A, rho_curr, props_mid["density"])),
+                                0.5 * (segment["dp_friction"] + segment["dp_fitting"]),
+                            )
+                            segment["dp_acceleration"] = capped_accel
+                            segment["dp_total"] = segment["dp_friction"] + segment["dp_fitting"] + capped_accel
+                            pressure_clamped = True
+                            break
                         next_props = self.calculate_thermo_properties(P_next, T, mole_fractions, library_choice, cp_state)
                         P_next_props = P_next
+                        rho_next = max(next_props["density"], 1e-12)
                         dp_acceleration = max(
                             0.0,
-                            self._liquid_acceleration_loss(m_dot, A, rho_curr, next_props["density"]),
+                            self._liquid_acceleration_loss(m_dot, A, rho_curr, rho_next),
                         )
                         raw_next = P_current - segment["dp_friction"] - segment["dp_fitting"] - dp_acceleration
-                        P_updated = max(MIN_PRESSURE_PA, raw_next)
+                        if raw_next <= MIN_PRESSURE_PA:
+                            capped_accel = prev_dp_accel if i_acc > 0 else min(
+                                dp_acceleration,
+                                0.5 * (segment["dp_friction"] + segment["dp_fitting"]),
+                            )
+                            segment["dp_acceleration"] = capped_accel
+                            segment["dp_total"] = segment["dp_friction"] + segment["dp_fitting"] + capped_accel
+                            P_next = MIN_PRESSURE_PA
+                            pressure_clamped = True
+                            break
+                        c_iso = math.sqrt(max(P_next / rho_next, 1.0))
+                        v_cand = m_dot / (rho_next * A)
+                        P_updated = 0.5 * P_next + 0.5 * raw_next if v_cand >= 0.7 * c_iso else raw_next
                         segment["dp_acceleration"] = dp_acceleration
                         segment["dp_total"] = segment["dp_friction"] + segment["dp_fitting"] + dp_acceleration
+                        prev_dp_accel = dp_acceleration
                         if abs(P_updated - P_next) < accel_tol:
                             P_next = P_updated
                             break
@@ -1366,14 +1434,19 @@ class GasFlowCalculator:
             Re_final = segment["Re"]
             f_final = segment["f"]
 
+            use_precomputed_phase = (
+                next_props is not None
+                and P_next_props is not None
+                and self._pressure_cache_key(P_next_props) == self._pressure_cache_key(P_next)
+            )
             next_phase = self.enrich_phase_info(
                 self.detect_phase(
                     P_next,
                     T,
                     mole_fractions,
                     state=cp_state,
-                    precomputed_phase_code=next_props.get("_cp_phase_code") if next_props else None,
-                    precomputed_vapor_quality=next_props.get("_cp_vapor_quality") if next_props else None,
+                    precomputed_phase_code=next_props.get("_cp_phase_code") if use_precomputed_phase else None,
+                    precomputed_vapor_quality=next_props.get("_cp_vapor_quality") if use_precomputed_phase else None,
                 ),
                 flow_mode,
                 library_choice=library_choice,
@@ -1388,10 +1461,10 @@ class GasFlowCalculator:
                 )
                 bulk_density_next = self._two_phase_bulk_density(split_props_next)
                 v_next = m_dot / (bulk_density_next * A)
-            elif flow_mode == FLOW_MODE_INCOMPRESSIBLE and next_phase["phase"] != "liquid":
+            elif flow_mode == FLOW_MODE_INCOMPRESSIBLE and phase_info_inlet["phase"] in {"gas", "supercritical"} and next_phase["phase"] != "liquid":
                 v_next = velocity_in
             else:
-                if next_props is None or P_next_props is None or round(P_next_props, -1) != round(P_next, -1):
+                if next_props is None or P_next_props is None or self._pressure_cache_key(P_next_props) != self._pressure_cache_key(P_next):
                     next_props = self.calculate_thermo_properties(P_next, T, mole_fractions, library_choice, cp_state)
                     P_next_props = P_next
                 v_next = m_dot / (next_props["density"] * A)
@@ -1415,7 +1488,7 @@ class GasFlowCalculator:
                 P_props_curr = P_next_props
 
         P_out = P_current
-        if props_curr is not None and P_props_curr is not None and round(P_props_curr, -1) == round(P_out, -1):
+        if props_curr is not None and P_props_curr is not None and self._pressure_cache_key(P_props_curr) == self._pressure_cache_key(P_out):
             gas_props_out = props_curr
         else:
             gas_props_out = self.calculate_thermo_properties(P_out, T, mole_fractions, library_choice, cp_state)
@@ -1426,7 +1499,7 @@ class GasFlowCalculator:
             )
             bulk_density_out = self._two_phase_bulk_density(split_props_out)
             velocity_out = m_dot / (bulk_density_out * A)
-        elif flow_mode == FLOW_MODE_INCOMPRESSIBLE and phase_info_out["phase"] != "liquid":
+        elif flow_mode == FLOW_MODE_INCOMPRESSIBLE and phase_info_inlet["phase"] in {"gas", "supercritical"} and phase_info_out["phase"] != "liquid":
             velocity_out = velocity_in
         else:
             velocity_out = m_dot / (gas_props_out["density"] * A)
@@ -1452,6 +1525,13 @@ class GasFlowCalculator:
                     choked_code = "mach_warn"
 
         phase_info = dict(phase_info_out)
+        if first_two_phase_info is not None and phase_info.get("phase") != "two_phase":
+            # Preserve two-phase risk warning if flow flashed to two-phase mid-pipe and re-vaporized
+            phase_info["warning_level"] = first_two_phase_info.get("warning_level", "warning")
+            if first_two_phase_info.get("warning_code") is not None:
+                phase_info["warning_code"] = first_two_phase_info["warning_code"]
+            if first_two_phase_info.get("warning_msg_tr"):
+                phase_info["warning_msg_tr"] = first_two_phase_info["warning_msg_tr"]
         if transition_to_two_phase_m is not None:
             phase_info["transition_to_two_phase_m"] = transition_to_two_phase_m
 
@@ -1497,14 +1577,17 @@ class GasFlowCalculator:
         P_in = inputs['P_in']; P_out_target = inputs['P_out_target']
         flow_property = inputs.get('flow_property')
         flow_mode = inputs.get('flow_mode') or normalize_flow_mode(flow_property)
+        cp_state = None
+        if inputs.get('library_choice') == "CoolProp (High Accuracy EOS)":
+            cp_state = self.create_coolprop_state(inputs['mole_fractions'])
         phase_info = self.enrich_phase_info(
-            self.detect_phase(P_in, inputs['T'], inputs['mole_fractions']),
+            self.detect_phase(P_in, inputs['T'], inputs['mole_fractions'], state=cp_state),
             flow_mode,
             library_choice=inputs.get('library_choice'),
         )
         
         # Basınç Kontrolü
-        if not math.isfinite(float(P_out_target)) or P_out_target < MIN_PRESSURE_PA:
+        if P_out_target is None or not math.isfinite(float(P_out_target)) or P_out_target < MIN_PRESSURE_PA:
             raise ValueError(f"Hedef cikis basinci en az {MIN_PRESSURE_PA:.0f} Pa olmalidir.")
         if P_out_target > P_in:
             raise ValueError("Çıkış basıncı giriş basıncından büyük olamaz.")
@@ -1513,7 +1596,7 @@ class GasFlowCalculator:
         total_k = self._resolve_total_k(inputs, D_inner)
 
         if abs(P_in - P_out_target) < 1.0:
-            gas_props_in = self.calculate_thermo_properties(P_in, inputs['T'], inputs['mole_fractions'], inputs['library_choice'])
+            gas_props_in = self.calculate_thermo_properties(P_in, inputs['T'], inputs['mole_fractions'], inputs['library_choice'], cp_state)
             m_dot = self.calculate_mass_flow_rate(inputs['flow_rate'], inputs['flow_unit'], gas_props_in['standard_density'])
             D_m_eq = D_inner / 1000.0
             A_eq = math.pi * (D_m_eq ** 2) / 4.0
@@ -1537,17 +1620,12 @@ class GasFlowCalculator:
                 "choked_status": "N/A",
                 "choked_code": "na",
                 "pressure_clamped": False,
+                "length_clamped": False,
             }
 
         T = inputs['T']; mole_fractions = inputs['mole_fractions']
         library_choice = inputs['library_choice']; flow_val = inputs['flow_rate']; flow_unit = inputs['flow_unit']
         roughness = inputs['roughness']
-
-        # Temel Özellikler
-        # CoolProp State Optimization
-        cp_state = None
-        if library_choice == "CoolProp (High Accuracy EOS)":
-            cp_state = self.create_coolprop_state(mole_fractions)
 
         gas_props_in = self.calculate_thermo_properties(P_in, T, mole_fractions, library_choice, cp_state)
         rho_in = gas_props_in['density']
@@ -1562,7 +1640,14 @@ class GasFlowCalculator:
         
         delta_p_total_target = P_in - P_out_target
         L_max = 0; Re_final = 0; f_final = 0; delta_p_pipe = 0; delta_p_fittings = 0; delta_p_acceleration = 0
-        phase_aware_binary = phase_info["phase"] in {"liquid", "two_phase", "unknown"}
+        phase_out_hint = self.detect_phase(P_out_target, T, mole_fractions, state=cp_state)
+        sonic_in = gas_props_in.get("sonic_velocity", 340.0) or 340.0
+        ma_in = velocity_in / sonic_in if sonic_in > 0 else 0.0
+        phase_aware_binary = (
+            phase_info["phase"] in {"liquid", "two_phase", "unknown"}
+            or phase_out_hint["phase"] in {"liquid", "two_phase", "unknown"}
+            or (flow_mode != FLOW_MODE_INCOMPRESSIBLE and (ma_in > 0.2 or P_out_target / P_in < 0.7))
+        )
 
         f_est = self.get_churchill_friction_factor(
             (rho_in * velocity_in * D_m) / gas_props_in['viscosity'] if gas_props_in['viscosity'] > 0 else 1e5,
@@ -1571,28 +1656,41 @@ class GasFlowCalculator:
         L_est = (delta_p_total_target * 2 * D_m) / (f_est * rho_in * velocity_in ** 2) if velocity_in > 0 else 1000.0
         L_high_limit = max(1_000_000.0, L_est * 10.0)
 
-        def _solve_root_length(eval_fn, L_lo, L_hi, max_bisect=50):
+        def _solve_root_length(eval_fn, L_lo, L_hi, max_bisect=50, initial_guess=None):
             nonlocal length_clamped
+            bracket_lo = L_lo
+            bracket_hi = L_hi
+
+            if initial_guess is not None and math.isfinite(initial_guess) and initial_guess > L_lo:
+                probe = min(L_hi, max(L_lo + 1.0, initial_guess * 1.5))
+                while probe < L_hi:
+                    val_probe = eval_fn(probe)
+                    if val_probe <= 0:
+                        bracket_hi = probe
+                        break
+                    bracket_lo = probe
+                    probe = min(L_hi, probe * 2.0)
+
+            if bracket_hi == L_hi and eval_fn(L_hi) > 0:
+                length_clamped = True
+                self.log(f"Maksimum uzunluk arama ust sinirina ({L_hi:.0f} m) dayandi.", "WARNING")
+                return L_hi
             try:
                 from scipy.optimize import brentq
-                if eval_fn(L_hi) > 0:
-                    length_clamped = True
-                    self.log(f"Maksimum uzunluk arama ust sinirina ({L_hi:.0f} m) dayandi.", "WARNING")
-                    return L_hi
-                return brentq(eval_fn, L_lo, L_hi, xtol=0.1, maxiter=50)
+                return brentq(eval_fn, bracket_lo, bracket_hi, xtol=0.1, maxiter=50)
             except ImportError:
                 pass
             except ValueError as exc:
                 self.log(f"brentq yakinsamadi ({exc}); ikiye bolme (bisection) kullaniliyor.", "WARNING")
             for _ in range(max_bisect):
-                L_mid = 0.5 * (L_lo + L_hi)
+                L_mid = 0.5 * (bracket_lo + bracket_hi)
                 if eval_fn(L_mid) < 0:
-                    L_hi = L_mid
+                    bracket_hi = L_mid
                 else:
-                    L_lo = L_mid
-                if abs(L_hi - L_lo) < 0.1:
+                    bracket_lo = L_mid
+                if abs(bracket_hi - bracket_lo) < 0.1:
                     break
-            return L_lo
+            return bracket_lo
 
         length_clamped = False
 
@@ -1601,6 +1699,7 @@ class GasFlowCalculator:
                 profile_inputs = dict(inputs)
                 profile_inputs["L"] = length
                 profile_inputs["flow_mode"] = flow_mode
+                profile_inputs["advanced_mode"] = False
                 profile_result = self.calculate_pressure_drop(profile_inputs, num_segments=num_segments)
                 return profile_result["P_out"], profile_result
 
@@ -1627,13 +1726,14 @@ class GasFlowCalculator:
                     "choked_status": zero_profile.get("choked_status", "N/A"),
                     "choked_code": zero_profile.get("choked_code", "na"),
                     "pressure_clamped": zero_profile.get("pressure_clamped", False),
+                    "length_clamped": False,
                 }
 
             def _f(length_val):
-                P2, _prof = solve_outlet_pressure(length_val, num_segments=20 if length_val > 0 else 1)
+                P2, _prof = solve_outlet_pressure(length_val, num_segments=10 if length_val > 0 else 1)
                 return P2 - P_out_target
 
-            L_max = _solve_root_length(_f, 0.0, L_high_limit, max_bisect=40)
+            L_max = _solve_root_length(_f, 0.0, L_high_limit, max_bisect=40, initial_guess=L_est)
         elif flow_mode == FLOW_MODE_INCOMPRESSIBLE:
             mu = gas_props_in['viscosity']
             Re = (rho_in * velocity_in * D_m) / mu if mu > 0 else 0.0
@@ -1648,6 +1748,7 @@ class GasFlowCalculator:
                     "delta_p_pipe": 0,
                     "delta_p_fittings": delta_p_fittings,
                     "delta_p_acceleration": 0,
+                    "delta_p_total": delta_p_fittings,
                     "m_dot": m_dot,
                     "error": "Boru elemanı kayıpları toplam basınç farkını aşıyor!",
                     "phase_info": phase_info,
@@ -1657,7 +1758,11 @@ class GasFlowCalculator:
                     "profile_data": self._empty_profile_data(P_in, velocity_in),
                     "velocity_in": velocity_in,
                     "velocity_out": velocity_in,
-                    "P_out": P_in,
+                    "P_out": max(MIN_PRESSURE_PA, P_in - delta_p_fittings),
+                    "choked_status": "N/A",
+                    "choked_code": "na",
+                    "pressure_clamped": False,
+                    "length_clamped": False,
                 }
             
             available_delta_p_pipe = delta_p_total_target - delta_p_fittings
@@ -1674,7 +1779,8 @@ class GasFlowCalculator:
                     seg_inputs = dict(inputs)
                     seg_inputs["L"] = max(0.0, length)
                     seg_inputs["flow_mode"] = flow_mode
-                    n_seg = 1 if length <= 0 else 20
+                    seg_inputs["advanced_mode"] = False
+                    n_seg = 1 if length <= 0 else 10
                     calc = self.calculate_pressure_drop(seg_inputs, num_segments=n_seg)
                     return calc["P_out"], calc.get("Re", 0.0), calc.get("f", 0.0), calc.get("delta_p_pipe", 0.0), calc.get("delta_p_fittings", 0.0), calc
 
@@ -1694,7 +1800,8 @@ class GasFlowCalculator:
                         P_avg = (P1 + P2) / 2
                         props = self.calculate_thermo_properties(P_avg, T, mole_fractions, library_choice, cp_state)
                         rho = props['density']; mu = props['viscosity']; v = m_dot / (rho * A)
-                        Re_local = (rho * v * D_m) / mu; f_local = self.get_friction_factor(Re_local, relative_roughness)
+                        Re_local = (rho * v * D_m) / mu if mu > 0 else 0.0
+                        f_local = self.get_friction_factor(Re_local, relative_roughness)
 
                         dp_pipe_local = f_local * (length / D_m) * (rho * v**2) / 2
                         dp_fit_local = total_k * (rho * v**2) / 2
@@ -1729,18 +1836,20 @@ class GasFlowCalculator:
                     "profile_data": self._empty_profile_data(P_in, velocity_in),
                     "velocity_in": velocity_in,
                     "velocity_out": velocity_in,
-                    "P_out": P_in,
+                    "P_out": max(MIN_PRESSURE_PA, P_min_length),
                     "choked_status": "N/A",
                     "choked_code": "na",
                     "pressure_clamped": False,
+                    "length_clamped": False,
                 }
 
             def _f_comp(length_val):
                 P2, _, _, _, _, _ = solve_outlet_pressure(length_val)
                 return P2 - P_out_target
 
-            L_max = _solve_root_length(_f_comp, 0.0, L_high_limit, max_bisect=50)
-            _, Re_final, f_final, delta_p_pipe, delta_p_fittings, _ = solve_outlet_pressure(L_max)
+            L_max = _solve_root_length(_f_comp, 0.0, L_high_limit, max_bisect=50, initial_guess=L_est)
+            if L_max <= 0:
+                _, Re_final, f_final, delta_p_pipe, delta_p_fittings, _ = solve_outlet_pressure(L_max)
 
         result = {
             "L_max": L_max,
@@ -1824,13 +1933,22 @@ class GasFlowCalculator:
         F = inputs['F']; E = inputs['E']; T_factor = inputs['T_factor']
 
         # 1. Başlangıç Tahmini (Giriş Koşulları)
-        gas_props_in = self.calculate_thermo_properties(P_in, T, mole_fractions, library_choice)
+        if max_vel is None or not math.isfinite(float(max_vel)) or max_vel <= 0:
+            raise ValueError("Maksimum hız pozitif ve gecerli bir sayi olmalidir.")
+        cp_state = None
+        if library_choice == "CoolProp (High Accuracy EOS)":
+            cp_state = self.create_coolprop_state(mole_fractions)
+        gas_props_in = self.calculate_thermo_properties(P_in, T, mole_fractions, library_choice, cp_state)
         rho_in = gas_props_in['density']
         
         m_dot = self.calculate_mass_flow_rate(flow_val, flow_unit, gas_props_in['standard_density'])
-        flow_rate_actual_in = m_dot / rho_in
-
-        if max_vel <= 0: raise ValueError("Maksimum hız pozitif olmalı.")
+        phase_inlet = self.detect_phase(P_in, T, mole_fractions, state=cp_state)
+        if phase_inlet["phase"] == "two_phase" and library_choice == "CoolProp (High Accuracy EOS)" and cp_state is not None:
+            split_in = self._get_two_phase_split_properties(P_in, T, mole_fractions, cp_state, phase_inlet)
+            rho_in_eff = self._two_phase_bulk_density(split_in)
+        else:
+            rho_in_eff = rho_in
+        flow_rate_actual_in = m_dot / rho_in_eff
         
         # D_min tahmini (Referans için)
         D_min_inner_m = math.sqrt(4 * (flow_rate_actual_in / max_vel) / math.pi)
@@ -1872,7 +1990,7 @@ class GasFlowCalculator:
             # Eğer ideal gaz yaklaşımıyla dahi hız limiti çok aşılıyorsa simulásyona girme
             D_cand_m = candidate['D_inner_mm'] / 1000.0
             A_cand = math.pi * (D_cand_m ** 2) / 4
-            v_ideal = (m_dot / rho_in) / A_cand
+            v_ideal = (m_dot / rho_in_eff) / A_cand
             # Analitik oran: eğer ideal gaz tahmininde hız limitin %150'sinin üzerindeyse kesin uymuyor
             if v_ideal > max_vel * 1.5 and not found_valid:
                 continue  # Bu çap çok küçük, simulásyona gerek yok
@@ -1882,6 +2000,7 @@ class GasFlowCalculator:
                 # Simülasyon (Henüz geçerli bulunmadıysa VEYA hızlı hesaplama kapalıysa VEYA iç çap küçüldüyse simülasyon yap)
                 sim_inputs = inputs.copy()
                 sim_inputs['flow_mode'] = flow_mode
+                sim_inputs['advanced_mode'] = False
                 sim_inputs['D_inner'] = candidate['D_inner_mm'] # calculate_pressure_drop içinde metreye çevriliyor
                 sim_res = self.calculate_pressure_drop(sim_inputs, num_segments=5) # Hızlı kontrol
                 
@@ -1926,7 +2045,9 @@ class GasFlowCalculator:
                 selected_pipe['weight_per_m'] = calculate_pipe_weight_api5l(selected_pipe['OD_mm'], selected_pipe['t_mm'])
 
             def run_alt_sim(inp):
-                return self.calculate_pressure_drop(inp, num_segments=10)
+                alt_inp = dict(inp)
+                alt_inp['advanced_mode'] = False
+                return self.calculate_pressure_drop(alt_inp, num_segments=20)
 
             alt_inputs = {}
             thicker_cand = next(
@@ -1966,13 +2087,20 @@ class GasFlowCalculator:
 
             alt_results = {}
             if alt_inputs:
-                with ThreadPoolExecutor(max_workers=min(len(alt_inputs), THREAD_POOL_MAX_WORKERS)) as executor:
-                    futures = {key: executor.submit(run_alt_sim, inp) for key, inp in alt_inputs.items()}
-                    for key, fut in futures.items():
+                if library_choice == "CoolProp (High Accuracy EOS)":
+                    for key, inp in alt_inputs.items():
                         try:
-                            alt_results[key] = fut.result(timeout=FUTURE_TIMEOUT_SEC)
+                            alt_results[key] = run_alt_sim(inp)
                         except Exception as exc:
                             self.log(f"Alternatif boru simulasyonu basarisiz ({key}): {exc}", "WARNING")
+                else:
+                    with ThreadPoolExecutor(max_workers=min(len(alt_inputs), THREAD_POOL_MAX_WORKERS)) as executor:
+                        futures = {key: executor.submit(run_alt_sim, inp) for key, inp in alt_inputs.items()}
+                        for key, fut in futures.items():
+                            try:
+                                alt_results[key] = fut.result(timeout=FUTURE_TIMEOUT_SEC)
+                            except Exception as exc:
+                                self.log(f"Alternatif boru simulasyonu basarisiz ({key}): {exc}", "WARNING")
 
             if 'thicker' in alt_results and thicker_cand is not None:
                 thicker_cand['weight_per_m'] = calculate_pipe_weight_api5l(thicker_cand['OD_mm'], thicker_cand['t_mm'])

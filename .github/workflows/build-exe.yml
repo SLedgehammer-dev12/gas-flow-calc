@@ -6,12 +6,19 @@ on:
   release:
     types: [published]
   push:
+    branches:
+      - master
+      - main
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - master
+      - main
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows:
@@ -40,9 +47,14 @@ jobs:
           echo "APP_VERSION=$(python -c "from release_metadata import APP_VERSION; print(APP_VERSION)")" >> "$GITHUB_ENV"
 
       - name: Run test suite
+        shell: bash
         env:
           MPLBACKEND: Agg
         run: |
+          TCL_DIR=$(python -c "import os, sys; p=os.path.join(sys.base_prefix,'tcl','tcl8.6'); print(p if os.path.isdir(p) else '')")
+          TK_DIR=$(python -c "import os, sys; p=os.path.join(sys.base_prefix,'tcl','tk8.6'); print(p if os.path.isdir(p) else '')")
+          [ -n "$TCL_DIR" ] && export TCL_LIBRARY="$TCL_DIR"
+          [ -n "$TK_DIR" ] && export TK_LIBRARY="$TK_DIR"
           python -m pytest tests/ -q --tb=short
 
       - name: Build standalone executable with PyInstaller
@@ -57,50 +69,37 @@ jobs:
       - name: Calculate SHA256 checksums
         shell: bash
         run: |
+          EXE_FILE=""
           for f in dist/*.exe; do
             if [ -f "$f" ]; then
-              sha256sum "$f" >> SHA256SUMS_WIN.txt
-              echo "SHA256_WIN_EXE=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+              EXE_FILE="$f"
               break
             fi
           done
+          if [ -z "$EXE_FILE" ]; then
+            echo "ERROR: Built Windows EXE not found in dist/"
+            exit 1
+          fi
+          EXE_NAME=$(basename "$EXE_FILE")
+          (cd dist && sha256sum "$EXE_NAME") > SHA256SUMS_WIN.txt
+          echo "SHA256_WIN_EXE=$(cut -d' ' -f1 SHA256SUMS_WIN.txt)" >> "$GITHUB_ENV"
           ZIP_FILE="Gas_Flow_Calc_V${APP_VERSION}_source.zip"
-          if [ -f "$ZIP_FILE" ]; then
-            sha256sum "$ZIP_FILE" >> SHA256SUMS_WIN.txt
-            echo "SHA256_WIN_ZIP=$(sha256sum "$ZIP_FILE" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Source archive $ZIP_FILE not found"
+            exit 1
           fi
+          sha256sum "$ZIP_FILE" >> SHA256SUMS_WIN.txt
+          echo "SHA256_WIN_ZIP=$(sha256sum "$ZIP_FILE" | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
-      - name: Ensure release exists and upload
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG_NAME=""
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG_NAME="${GITHUB_REF#refs/tags/}"
-          elif [[ "${GITHUB_EVENT_NAME}" == "release" ]]; then
-            TAG_NAME="${{ github.event.release.tag_name }}"
-          else
-            TAG_NAME=$(git describe --tags --abbrev=0 2>/dev/null || echo "v${APP_VERSION}")
-          fi
-
-          gh release create "$TAG_NAME" --generate-notes --title "$TAG_NAME" 2>/dev/null || true
-
-          EXE_FILE=""
-          for f in dist/*.exe; do
-            [ -f "$f" ] && EXE_FILE="$f" && break
-          done
-          ZIP_FILE="Gas_Flow_Calc_V${APP_VERSION}_source.zip"
-
-          if [ -n "$EXE_FILE" ]; then
-            gh release upload "$TAG_NAME" "$EXE_FILE" --clobber
-          fi
-          if [ -f "$ZIP_FILE" ]; then
-            gh release upload "$TAG_NAME" "$ZIP_FILE" --clobber
-          fi
-          if [ -f "SHA256SUMS_WIN.txt" ]; then
-            gh release upload "$TAG_NAME" "SHA256SUMS_WIN.txt" --clobber
-          fi
+      - name: Upload Windows artifacts for release job
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-assets
+          path: |
+            dist/*.exe
+            Gas_Flow_Calc_V*_source.zip
+            SHA256SUMS_WIN.txt
 
   build-macos:
     name: Build macOS DMG
@@ -140,40 +139,72 @@ jobs:
       - name: Create DMG
         run: |
           APP_PATH=$(find dist -name "*.app" -type d 2>/dev/null | head -n 1)
-          if [ -d "$APP_PATH" ]; then
-            hdiutil create -volname "Gas Flow Calc V${APP_VERSION}" \
-              -srcfolder "$APP_PATH" \
-              -ov -format UDZO "Gas_Flow_Calc_V${APP_VERSION}.dmg"
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built macOS .app bundle not found in dist/"
+            exit 1
           fi
+          hdiutil create -volname "Gas Flow Calc V${APP_VERSION}" \
+            -srcfolder "$APP_PATH" \
+            -ov -format UDZO "Gas_Flow_Calc_V${APP_VERSION}.dmg"
 
       - name: Calculate SHA256 checksum
         run: |
           DMG_FILE="Gas_Flow_Calc_V${APP_VERSION}.dmg"
-          if [ -f "$DMG_FILE" ]; then
-            shasum -a 256 "$DMG_FILE" > SHA256SUMS_MAC.txt
-            echo "SHA256_MAC_DMG=$(shasum -a 256 "$DMG_FILE" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          if [ ! -f "$DMG_FILE" ]; then
+            echo "ERROR: Built macOS DMG $DMG_FILE not found"
+            exit 1
           fi
+          shasum -a 256 "$DMG_FILE" > SHA256SUMS_MAC.txt
+          echo "SHA256_MAC_DMG=$(shasum -a 256 "$DMG_FILE" | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
-      - name: Ensure release exists and upload DMG
-        shell: bash
+      - name: Upload macOS artifacts for release job
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-assets
+          path: |
+            Gas_Flow_Calc_V*.dmg
+            SHA256SUMS_MAC.txt
+
+  publish-release:
+    name: Publish GitHub Release Assets
+    needs: [build-windows, build-macos]
+    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        run: |
+          echo "APP_VERSION=$(python3 -c "from release_metadata import APP_VERSION; print(APP_VERSION)")" >> "$GITHUB_ENV"
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Ensure release exists and upload
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           TAG_NAME=""
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG_NAME="${GITHUB_REF#refs/tags/}"
-          elif [[ "${GITHUB_EVENT_NAME}" == "release" ]]; then
-            TAG_NAME="${{ github.event.release.tag_name }}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "release" && -n "${RELEASE_TAG}" ]]; then
+            TAG_NAME="${RELEASE_TAG}"
           else
             TAG_NAME=$(git describe --tags --abbrev=0 2>/dev/null || echo "v${APP_VERSION}")
           fi
 
-          gh release create "$TAG_NAME" --generate-notes --title "$TAG_NAME" 2>/dev/null || true
+          gh release view "$TAG_NAME" >/dev/null 2>&1 || gh release create "$TAG_NAME" --generate-notes --title "$TAG_NAME"
 
-          DMG_FILE="Gas_Flow_Calc_V${APP_VERSION}.dmg"
-          if [ -f "$DMG_FILE" ]; then
-            gh release upload "$TAG_NAME" "$DMG_FILE" --clobber
-          fi
-          if [ -f "SHA256SUMS_MAC.txt" ]; then
-            gh release upload "$TAG_NAME" "SHA256SUMS_MAC.txt" --clobber
-          fi
+          for f in release-artifacts/*; do
+            if [ -f "$f" ]; then
+              gh release upload "$TAG_NAME" "$f" --clobber
+            fi
+          done

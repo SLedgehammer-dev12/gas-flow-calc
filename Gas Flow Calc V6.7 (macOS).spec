@@ -42,16 +42,13 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name=APP_BUNDLE_NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    upx_exclude=[],
-    runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -60,11 +57,18 @@ exe = EXE(
     entitlements_file=None,
 )
 
-app = BUNDLE(
+coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
-    [],
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name=APP_BUNDLE_NAME,
+)
+
+app = BUNDLE(
+    coll,
     name=APP_BUNDLE_NAME + ".app",
     icon=None,
     display_name=APP_NAME,

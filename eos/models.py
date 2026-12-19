@@ -29,7 +29,7 @@ def _cubic_ln_phi(Z, A, B, EOS_type):
     return (Z - 1.0) - math.log(Z - B) - (A / B) * math.log(term)
 
 
-def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None, normalize_fn=None):
+def calculate_cubic_eos_props(P, T, mole_fractions, EOS_type, log_callback=None):
     if log_callback:
         log_callback(f"Hesaplama: {EOS_type} modeli kullaniliyor.")
     A_c, B_c = (0.45724, 0.07780) if EOS_type == "PR" else (0.42748, 0.08664)

@@ -15,8 +15,8 @@ class ProjectIOService:
             self.app.state = StateManager(self.app)
         self.app.state.load_project()
 
-    def get_ui_state(self):
-        return self.app.state.get_ui_state() if hasattr(self.app, "state") else {}
+    def get_ui_state(self, raw_for_validation=False):
+        return self.app.state.get_ui_state(raw_for_validation=raw_for_validation) if hasattr(self.app, "state") else {}
 
     def set_ui_state(self, data):
         if hasattr(self.app, "state"):

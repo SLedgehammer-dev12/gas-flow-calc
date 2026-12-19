@@ -103,10 +103,16 @@ class TestUpdaterSSLErrorHandling(unittest.TestCase):
         assets = [
             {"name": "GasFlowCalc-v6.7.zip"},
             {"name": "GasFlowCalc-v6.7.exe"},
+            {"name": "GasFlowCalc-v6.7.dmg"},
             {"name": "notes.txt"},
         ]
-        chosen = instance._get_selected_release_asset(assets)
-        self.assertEqual(chosen["name"], "GasFlowCalc-v6.7.exe")
+        with patch("updater.sys.platform", "win32"):
+            chosen_win = instance._get_selected_release_asset(assets)
+            self.assertEqual(chosen_win["name"], "GasFlowCalc-v6.7.exe")
+
+        with patch("updater.sys.platform", "darwin"):
+            chosen_mac = instance._get_selected_release_asset(assets)
+            self.assertEqual(chosen_mac["name"], "GasFlowCalc-v6.7.dmg")
 
         zip_only = [{"name": "GasFlowCalc-v6.7.zip"}, {"name": "notes.txt"}]
         self.assertEqual(instance._get_selected_release_asset(zip_only)["name"], "GasFlowCalc-v6.7.zip")
