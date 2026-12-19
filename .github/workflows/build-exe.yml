@@ -1,6 +1,6 @@
 name: Build and Release (Windows + macOS)
 
-# v6.8.0: calculation engine & UI audit fixes, 2D schematic fixes, interactive 3D pipeline view
+# v6.8.1: calculation engine, 3D/2D viz, UI/theme, and updater security fixes
 
 on:
   release:

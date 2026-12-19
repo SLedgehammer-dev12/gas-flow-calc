@@ -1,5 +1,20 @@
 # Changelog
 
+## 6.8.1
+
+### Calculation Engine, EOS & Performance
+- **EOS & Solver Hardening (`eos/solver.py`, `eos/models.py`, `calculations.py`)**: Guarded `denom_sq <= 0` in cubic solver, `B <= 1e-15` in fugacity calculation, deduplicated physical roots, added Wichert-Aziz sour-gas correction and damped NR/bisection in DAK, plus AGA-8 liquid retry and GERG-88 sanity guards.
+- **Hydraulics & Dynamic $K$ (`flow/utils.py`, `calculations.py`)**: Split two-phase friction/fitting loss, added 2-stage midpoint (Heun) integration with compressible momentum acceleration term, dynamic `_resolve_total_k` for ball-valve $K_v$ across candidate pipe sizes, and `pressure_clamped`/`length_clamped` flags.
+- **Caching & Performance (`calculations.py`)**: Added bounded caches (`_phase_cache`, `_phase_envelope_cache`, `_std_density_cache`, `_sorted_pipes_cache`), released `_cache_lock` around CoolProp calls, and reused in-segment thermodynamic properties + precomputed phase codes to eliminate redundant PT flashes.
+
+### 3D Pipeline View & 2D Schematic/Graphs
+- **3D Pipeline View (`ui/view_3d.py`)**: Added >=20-segment resampling, midpoint `facecolors` (`shade=False`), `set_box_aspect`, two-phase transition marker ring, scale-invariant flow arrow, preserved camera `(elev, azim)` angles, themed `NavigationToolbar2Tk`, and `clear_3d_pipeline`.
+- **2D Graphs & Schematic (`ui/graphs.py`, `ui/schematic.py`)**: Added `clear_graphs`, single-point markers, themed toolbar, `<Configure>` debounce, adaptive flow formatting, non-overlapping fitting/velocity badges, and 2-row responsive detail bar wrapping.
+
+### UI, Themes, Localization & Security
+- **UI & State (`ui/widgets.py`, `theme_manager.py`, `translations.py`, `ui/panels/`, `controllers.py`, `state_manager.py`, `main.py`)**: Fixed `ValidatedEntry` Dark/Contrast legibility via `TEntry`/`Error.TEntry`, added scrollable left panel (`left_scroll_canvas`), manual/custom NPS option, `0 Barg` target pressure acceptance, stale calculation `_calc_run_id` guard, and localized phase/velocity/alternative/clamping labels.
+- **Security, Updater & CI (`auth.py`, `services/`, `updater.py`, `.spec`, `.github/workflows/build-exe.yml`)**: Enforced password change on first login, admin password check before applying downloaded `.zip` updates, `_SafeRedirectHandler` stripping `Authorization` headers on cross-host redirects, streaming ZIP size enforcement, PyInstaller hidden imports, `MPLBACKEND=Agg`, and `SHA256SUMS` release uploads.
+
 ## 6.8.0
 
 ### New Features

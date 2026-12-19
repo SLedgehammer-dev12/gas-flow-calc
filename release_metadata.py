@@ -1,7 +1,36 @@
 APP_NAME = "Gas Flow Calc"
-APP_VERSION = "6.8.0"
+APP_VERSION = "6.8.1"
 
 RELEASE_NOTES = {
+    "6.8.1": {
+        "tr": """6.8.1 ile gelen duzeltmeler ve iyilestirmeler:
+
+HESAP MOTORU, EOS & PERFORMANS:
+- PR/SRK kubik cozucude denom_sq ve B<=1e-15 korumasi, Wichert-Aziz + DAK/AGA-8/GERG-88 guvenlik ve kalite kontrolleri eklendi.
+- Iki asamali orta nokta (Heun) entegrasyonu, sikistirilabilir akista ivmelenme kaybi, kuresel vana Kv bazli dinamik K ve sinirli onbellekler eklendi.
+- _phase_cache ve segment ici CoolProp yeniden kullanimiyla min-cap hesaplama suresi hizlandirildi.
+
+3D BORU HATTI GORUNUMU & 2D SEMA/GRAFIK:
+- 3D gorunumde >=20 segmente yeniden ornekleme, orta nokta renk haritasi (shade=False), iki faz gecis halkasi, olcege duyarli akis oku ve kamera acisi korumasi eklendi.
+- 2D grafiker ve 3D panel icin tema uyumlu NavigationToolbar2Tk, temizleme yardimcilari ve 2D semada cakisma/debounce duzeltmeleri uygulandi.
+
+ARAYUZ, TEMALAR, YERELLESTIRME & GUVENLIK:
+- Koyu/yuksek kontrast temalarda ValidatedEntry gorunurlugu (TEntry/Error.TEntry), kaydirilabilir sol girdi paneli, ozel NPS, 0 Barg hedef basinci, stale thread korumasi ve tam TR/EN ceviriler eklendi.
+- Ilk giriste zorunlu sifre degisimi, indirilen ZIP guncellemesi icin yonetici dogrulamasi, güvenli yonlendirme (Authorization header temizligi), akisli ZIP boyutu kontrolu ve CI SHA256SUMS eklendi.""",
+        "en": """Fixes and improvements introduced in 6.8.1:
+
+CALCULATION ENGINE, EOS & PERFORMANCE:
+- Added cubic solver denom_sq and B<=1e-15 guards, Wichert-Aziz sour-gas correction, DAK/AGA-8/GERG-88 safety checks, and explicit shortcut annotations.
+- Added 2-stage midpoint (Heun) integration, compressible gas acceleration term, dynamic ball-valve Kv calculation, bounded caches, and _phase_cache speedup.
+
+3D PIPELINE VIEW & 2D SCHEMATIC/GRAPHS:
+- Improved 3D pipeline view with >=20-segment resampling, midpoint facecolors (shade=False), two-phase transition ring, scale-invariant flow arrow, and camera angle preservation.
+- Added themed NavigationToolbar2Tk, figure cleanup helpers, single-point markers in 2D charts, and 2D schematic debounce/badge overlap fixes.
+
+UI, THEMES, LOCALIZATION & SECURITY:
+- Fixed ValidatedEntry dark/contrast visibility via TEntry/Error.TEntry styles, added scrollable left input panel, manual/custom NPS option, 0 Barg target pressure support, stale thread run_id guard, and localized phase/velocity/alternative labels.
+- Enforced password rotation on first login, admin auth for downloaded ZIP updates, cross-host redirect Authorization stripping, streaming ZIP bomb protection, and CI MPLBACKEND=Agg + SHA256SUMS uploads.""",
+    },
     "6.8.0": {
         "tr": """6.8.0 ile gelen yenilikler ve duzeltmeler:
 
